@@ -2552,6 +2552,7 @@
                 const params = new URLSearchParams();
                 if (fechaPublicadaSolicitada && /^\d{4}-\d{2}-\d{2}$/.test(String(fechaPublicadaSolicitada).trim())) {
                     params.set('fecha', String(fechaPublicadaSolicitada).trim());
+                    params.set('incluir_ventana', '1');
                 }
                 if (window.__predicxionDataVersion) {
                     params.set('_v', String(window.__predicxionDataVersion));
