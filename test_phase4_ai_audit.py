@@ -561,8 +561,9 @@ class TestPhase4AIAuditAndUI(unittest.TestCase):
         pred_app.ensure_fixtures_date_index(force=True)
 
         # Verificar sin ninguna llamada HTTP externa (requests.get / requests.post bloqueados)
-        with patch.object(requests, "get", side_effect=AssertionError("HTTP GET prohibido durante renderizado")) as get_spy:
-            flask_stub.request.args = {"fecha": "2026-11-20"}
+        with patch.object(pred_app, "get_current_operational_date", return_value="2026-11-20"), \
+             patch.object(requests, "get", side_effect=AssertionError("HTTP GET prohibido durante renderizado")) as get_spy:
+            flask_stub.request.args = {"fecha": "2026-11-20", "incluir_ventana": "1"}
             pron_handler = self.flask_app.routes["/obtener-pronostico"]
             resp_pron, code_pron = pron_handler()
             self.assertEqual(code_pron, 200)
@@ -762,8 +763,10 @@ class TestPhase4AIAuditAndUI(unittest.TestCase):
         pred_app.ensure_fixtures_date_index(force=True)
         pron_handler = self.flask_app.routes["/obtener-pronostico"]
 
-        with patch.dict(os.environ, {"DISABLED_COMPETITIONS": "UNL"}), patch.object(requests, "get", side_effect=AssertionError("No HTTP en /obtener-pronostico")):
-            flask_stub.request.args = {"fecha": "2026-11-17"}
+        with patch.dict(os.environ, {"DISABLED_COMPETITIONS": "UNL"}), \
+             patch.object(pred_app, "get_current_operational_date", return_value="2026-11-17"), \
+             patch.object(requests, "get", side_effect=AssertionError("No HTTP en /obtener-pronostico")):
+            flask_stub.request.args = {"fecha": "2026-11-17", "incluir_ventana": "1"}
             resp_17, c17 = pron_handler()
             self.assertEqual(c17, 200)
             self.assertEqual(resp_17["fecha_activa_destacados"], "2026-11-17")
@@ -1934,6 +1937,126 @@ async function fetch(url) {{
         self.assertEqual(ui_res["memLen"], 2)
         self.assertEqual(ui_res["top3Calls"][0]["fecha"], "2026-11-27")
         self.assertTrue(any("fecha=2026-11-27" in u for u in ui_res["fetchedUrls"]))
+
+
+
+    def test_22_dec04_to_mar04_dynamic_window_ratings_and_cron_sync(self):
+        """Valida ventana dinámica 2026-12-04..2027-03-04 (823 partidos), ?fecha exacta, sin Nov 27/28, ratings y cron."""
+        peru_tz = timezone(timedelta(hours=-5))
+        pred_app.Top3RotationManager.reset_state()
+
+        # Simular fecha operativa real 2026-12-04 10:00 PE y un estado persistido obsoleto de noviembre (2026-11-28)
+        dt_dec4_pre = datetime(2026, 12, 4, 10, 0, 0, tzinfo=peru_tz)
+        pred_app.Top3RotationManager._STATE["fecha_publicacion"] = "2026-11-27"
+        pred_app.Top3RotationManager._STATE["fecha_partidos_publicada"] = "2026-11-28"
+        pred_app.Top3RotationManager._STATE["fecha_rotacion"] = "2026-11-27T22:00:00-05:00"
+
+        pron_handler = self.flask_app.routes["/obtener-pronostico"]
+        top3_handler = self.flask_app.routes["/api/v1/top3/daily"]
+        datos_estado_handler = self.flask_app.routes["/api/v1/datos/estado"]
+        cron_handler = self.flask_app.routes["/api/v1/cron/daily-sync"]
+
+        with patch.object(pred_app.Top3RotationManager, "now_peru", return_value=dt_dec4_pre), \
+             patch.object(pred_app, "get_current_operational_date", return_value="2026-12-04"):
+            # 1. Ventana dinámica NO queda limitada al 30/12/2026 y llega como mínimo a 2027-03-04
+            w_start, w_end = pred_app.get_active_calendar_window()
+            self.assertGreaterEqual(w_end, "2027-03-04")
+            pred_app.invalidate_calendar_caches(rebuild_pool=True)
+
+            # 2. Carga los 823 partidos del periodo 2026-12-04..2027-03-04 sin duplicados
+            ranged = [
+                f for f in pred_app.ALL_FIXTURES_POOL
+                if "2026-12-04" <= pred_app.resolve_match_local_date(f)[1] <= "2027-03-04"
+            ]
+            self.assertEqual(len(ranged), 823)
+            ids_r = [f["id_partido"] for f in ranged]
+            self.assertEqual(len(ids_r), len(set(ids_r)))
+
+            # 3. /obtener-pronostico sin ?fecha en 2026-12-04:
+            #    - muestra partidos del 04/12/2026 en destacados
+            #    - incluye partidos hasta el 04/03/2027 en todos
+            #    - NO muestra partidos del 27 ni 28 de noviembre
+            #    - ignora estado vencido 2026-11-28 y coincide con Top 3 en 2026-12-04
+            flask_stub.request.args = {"modo": "resumen"}
+            res_dec4, c_dec4 = pron_handler()
+            self.assertEqual(c_dec4, 200)
+            self.assertEqual(res_dec4["fecha_actual"], "2026-12-04")
+            self.assertEqual(res_dec4["fecha_activa_destacados"], "2026-12-04")
+            self.assertEqual(res_dec4["top3_fecha_publicada"], "2026-12-04")
+            self.assertEqual(len(res_dec4["destacados"]), 6)
+            self.assertTrue(all(d["fecha_local_partido"] == "2026-12-04" for d in res_dec4["destacados"]))
+
+            all_todos_dates = set()
+            for mlist in res_dec4["todos"].values():
+                for m in mlist:
+                    all_todos_dates.add(m["fecha_local_partido"])
+            self.assertIn("2026-12-04", all_todos_dates)
+            self.assertIn("2027-03-04", all_todos_dates)
+            self.assertTrue(any(d >= "2027-01-01" for d in all_todos_dates))
+            self.assertNotIn("2026-11-27", all_todos_dates)
+            self.assertNotIn("2026-11-28", all_todos_dates)
+
+            # Top 3 usa exactamente la misma fecha 2026-12-04
+            flask_stub.request.args = {}
+            t3_dec4 = top3_handler()
+            t3_dec4 = t3_dec4[0] if isinstance(t3_dec4, tuple) else t3_dec4
+            self.assertEqual(t3_dec4["fecha"], "2026-12-04")
+            self.assertEqual(t3_dec4["fecha_partidos_publicada"], "2026-12-04")
+
+            # 4. ?fecha=2027-03-04 devuelve ÚNICAMENTE partidos del 04/03/2027 (tanto en destacados como en todos)
+            flask_stub.request.args = {"fecha": "2027-03-04", "modo": "resumen"}
+            res_mar4, c_mar4 = pron_handler()
+            self.assertEqual(c_mar4, 200)
+            self.assertEqual(res_mar4["fecha_activa_destacados"], "2027-03-04")
+            self.assertEqual(len(res_mar4["destacados"]), 4)
+            self.assertTrue(all(d["fecha_local_partido"] == "2027-03-04" for d in res_mar4["destacados"]))
+            todos_mar4_items = [m for ml in res_mar4["todos"].values() for m in ml]
+            self.assertEqual(len(todos_mar4_items), 4)
+            self.assertTrue(all(m["fecha_local_partido"] == "2027-03-04" for m in todos_mar4_items))
+
+        # 5. Reconstrucción de ratings reales (cuando existen partidos verificados, /api/v1/datos/estado NO devuelve 0 equipos ni 0 partidos)
+        pred_app.RATINGS_REALES.clear()
+        pred_app.RATINGS_ESTADO["equipos_con_datos"] = 0
+        pred_app.RATINGS_ESTADO["partidos_usados"] = 0
+        pred_app._VERIFIED_RESULTS_CACHE[("2026-12-01", pred_app._norm_equipo("Liverpool"), pred_app._norm_equipo("Chelsea"))] = {
+            "finished": True, "score_home": 2, "score_away": 1,
+            "competicion": "Premier League", "codigo_liga": "PL",
+            "tipo_entidad": "club", "es_oficial": True, "simulado": False, "source": "football-data.org",
+        }
+        est_resp, est_code = datos_estado_handler()
+        self.assertEqual(est_code, 200)
+        self.assertGreaterEqual(est_resp["equipos_con_datos"], 2)
+        self.assertGreaterEqual(est_resp["partidos_usados"], 1)
+
+        # 6. Cron diario (/api/v1/cron/daily-sync) actualiza la aplicación en el servidor sin usuario en la web e invalida caché
+        dt_dec4_22h = datetime(2026, 12, 4, 22, 2, 0, tzinfo=peru_tz)
+        mock_tg_resp = MagicMock()
+        mock_tg_resp.status_code = 200
+        mock_tg_resp.text = '{"ok": true}'
+
+        with patch.dict(os.environ, {"CRON_SECRET_TOKEN": "cron_tok_2026", "TELEGRAM_BOT_TOKEN": "bot:tok", "TELEGRAM_CHANNEL_ID": "@vip"}), \
+             patch.object(pred_app.Top3RotationManager, "now_peru", return_value=dt_dec4_22h), \
+             patch.object(pred_app, "get_current_operational_date", return_value="2026-12-04"), \
+             patch.object(pred_app.CalendarSyncService, "sync_live_calendar_from_football_data", return_value={"ok": False, "total_fd_matches": 0}), \
+             patch.object(pred_app.MatchEnrichmentCache, "enrich_calendar_worker", return_value={"procesados": 5}), \
+             patch.object(requests, "post", return_value=mock_tg_resp):
+            v_before = pred_app.DailyAutomationPipeline.get_sync_status()["data_version"]
+            flask_stub.request.headers = {"X-Cron-Token": "cron_tok_2026"}
+            flask_stub.request.args = {}
+            flask_stub.request.get_json = MagicMock(return_value={"motivo": "GITHUB_ACTIONS_CRON_PE"})
+            cron_resp, cron_code = cron_handler()
+            self.assertEqual(cron_code, 200)
+            self.assertTrue(cron_resp["success"])
+            self.assertNotEqual(cron_resp["data_version"], v_before)
+            self.assertEqual(len(pred_app._CARTELERA_MEMO_CACHE), 0)
+            self.assertEqual(cron_resp["rotacion_top3"]["fecha_partidos"], "2026-12-05")
+
+            # Verificar que carrusel y Top 3 rotaron juntos al 2026-12-05
+            flask_stub.request.args = {"modo": "resumen"}
+            res_post, _ = pron_handler()
+            self.assertEqual(res_post["fecha_activa_destacados"], "2026-12-05")
+            self.assertEqual(res_post["top3_fecha_publicada"], "2026-12-05")
+            self.assertTrue(all(d["fecha_local_partido"] == "2026-12-05" for d in res_post["destacados"]))
 
 
 if __name__ == "__main__":
