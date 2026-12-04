@@ -2331,7 +2331,7 @@
                 let probAlt = n1.probabilidad ? n1.probabilidad.replace('%', '') : Math.max(dobles["1X"] || 84, dobles["X2"] || 84);
                 let cuotaAlt = (Math.round(100.0 / Math.max(5, parseFloat(probAlt) || 84) * 100) / 100).toFixed(2);
                 let razonAlt = n1.rol || "Selección base calculada por probabilidad estadística y modelo xG.";
-                const hora = item.hora_utc || (item.fecha || "").split(" ")[1] || "14:00";
+                const hora = item.hora_utc || (item.fecha || "").split(" ")[1] || "Hora por confirmar";
 
                 html += `
                     <div class="bg-baseDark/95 border border-cardBorder rounded-2xl p-4 sm:p-5 shadow-xl space-y-3.5 hover:border-emerald-500/30 transition">
@@ -2343,7 +2343,7 @@
                                 </span>
                             </div>
                             <span class="text-[10px] font-mono text-slate-400 bg-cardDark px-2 py-0.5 rounded border border-cardBorder/60">
-                                ${(item.fecha || "").split(" ")[0]} • ${hora} UTC
+                                ${(item.fecha || "").split(" ")[0]} • ${hora}
                             </span>
                         </div>
 
@@ -2849,7 +2849,7 @@
                             }
                         </div>
                         <div class="flex items-center justify-between mt-3 pt-2.5 border-t border-cardBorder text-[10px]">
-                            <span class="text-slate-400 font-mono">${(d.fecha || '').split(' ')[1] || d.hora_utc || '14:00'} UTC</span>
+                            <span class="text-slate-400 font-mono">${(d.fecha || '').split(' ')[1] || d.hora_utc || 'Hora por confirmar'}</span>
                             ${bloqueadoDestacado
                                 ? `<button onclick="abrirVipModal()" class="text-amber-400 hover:underline font-bold flex items-center gap-1 cursor-pointer"><i class="fa-solid fa-crown text-[9px]"></i> PASE PRO</button>`
                                 : `<button onclick="mostrarDetalle('${d.id_partido}')" class="text-accentGreen hover:underline font-bold flex items-center gap-1 cursor-pointer">AUDITAR <i class="fa-solid fa-arrow-right text-[9px]"></i></button>`
@@ -3632,7 +3632,7 @@
                     const confPct = parseInt(String(t.confidence_pct || t.prob_num || t.probabilidad || '82').replace(/[^0-9]/g, ''), 10) || 82;
                     const diaStr = (t.fecha || '').slice(8, 10) || '19';
                     const mesStr = mapaMeses[(t.fecha || '').slice(5, 7)] || 'Oct';
-                    const horaStr = t.hora_est || '14:00';
+                    const horaStr = t.hora_est || 'Hora por confirmar';
                     const numSel = t.num_selecciones || ((String(t.mercado || '').toLowerCase().includes(' y ')) ? 2 : 1);
 
                     const catMap = {
