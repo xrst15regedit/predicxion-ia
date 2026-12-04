@@ -13,6 +13,7 @@ import os
 import sys
 import re
 import hashlib
+import hmac
 import unicodedata
 import math
 import time
@@ -937,13 +938,12 @@ class Top3RotationManager:
                     return str(pub_date)[:10]
                 return cls._resolve_next_match_date(hoy_pe)
 
-            # Antes de las 22:00 America/Lima: si hubo rotación persistida hoy (o override forzado), respetarla
-            if has_rot and pub_date:
+            # Antes de las 22:00 America/Lima: solo respetar pub_date si fue publicada hoy o corresponde a hoy/futuro.
+            # Nunca devolver fechas vencidas de jornadas pasadas (ej. 2026-11-28 cuando fecha_operativa es 2026-12-04).
+            if pub_date:
                 pub_str = str(pub_date)[:10]
-                if pub_day == hoy_pe or pub_str == hoy_pe or (now_pe is None and pub_str):
+                if pub_day == hoy_pe or pub_str >= hoy_pe:
                     return pub_str
-            if pub_date and now_pe is None:
-                return str(pub_date)[:10]
             return hoy_pe
 
     @classmethod
@@ -1180,7 +1180,7 @@ class Top3RotationManager:
         with cls._LOCK:
             cls._load_persisted_state()
             win = cls.compute_window(now_pe=now_pe)
-            pub_date = cls._STATE.get("fecha_partidos_publicada") or cls.get_published_match_date(now_pe=now_pe)
+            pub_date = cls.get_published_match_date(now_pe=now_pe)
             return {
                 "timezone": "America/Lima",
                 "hora_actual": win["hora_actual"],
@@ -1448,7 +1448,7 @@ class DailyAutomationPipeline:
             steps_log = []
 
             # Paso 1: Obtener calendario correcto
-            live_sync = CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=35)
+            live_sync = CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=90)
             steps_log.append({"paso": 1, "nombre": "obtener_calendario", "ok": True, "live_fd_ok": bool(live_sync.get("ok")), "total_fd": live_sync.get("total_fd_matches", 0)})
 
             # Paso 2: Eliminar duplicados (Nivel 1 y 2)
@@ -1465,9 +1465,19 @@ class DailyAutomationPipeline:
             invalidate_calendar_caches(rebuild_pool=False)
             steps_log.append({"paso": 4, "nombre": "actualizar_cache", "fechas_indexadas": len(globals().get("_FIXTURES_DATES_SORTED") or [])})
 
-            # Paso 5: Regenerar índices de análisis
+            # Paso 5: Regenerar ratings reales e índices de análisis
+            try:
+                ratings_st = actualizar_ratings_reales()
+            except Exception as _r_exc:
+                ratings_st = {"equipos_con_datos": 0, "partidos_usados": 0, "error": str(_r_exc)}
             SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
-            steps_log.append({"paso": 5, "nombre": "regenerar_analisis", "ok": True})
+            steps_log.append({
+                "paso": 5,
+                "nombre": "regenerar_analisis_y_ratings",
+                "ok": True,
+                "ratings_equipos": int(ratings_st.get("equipos_con_datos") or 0),
+                "ratings_partidos": int(ratings_st.get("partidos_usados") or 0),
+            })
 
             # Pasos 6, 7 y 8: Seleccionar Top 3, actualizar destacados y enviar Telegram (rotación 22:00 PE)
             rot_res = Top3RotationManager.check_and_run_rotation(now_pe=dt_pe, force=force, motivo=motivo)
@@ -18182,37 +18192,29 @@ def get_active_calendar_window():
         return env_start, env_end
 
     op_date = get_current_operational_date()
-    if op_date <= "2026-10-31":
-        _CURRENT_ACTIVE_WINDOW = {
-            "start_date": "2026-10-12",
-            "end_date": "2026-11-30",
-            "fase_nombre": "Ventana Activa: 12 Octubre al 30 Noviembre 2026"
-        }
-    elif op_date <= "2026-12-31":
-        _CURRENT_ACTIVE_WINDOW = {
-            "start_date": "2026-11-01",
-            "end_date": "2026-12-31",
-            "fase_nombre": "Ventana Bimestral Activa: 01 Noviembre al 31 Diciembre 2026"
-        }
-    elif op_date <= "2027-02-28":
-        _CURRENT_ACTIVE_WINDOW = {
-            "start_date": "2027-01-01",
-            "end_date": "2027-02-28",
-            "fase_nombre": "Ventana Bimestral Activa: 01 Enero al 28 Febrero 2027"
-        }
-    elif op_date <= "2027-04-30":
-        _CURRENT_ACTIVE_WINDOW = {
-            "start_date": "2027-03-01",
-            "end_date": "2027-04-30",
-            "fase_nombre": "Ventana Bimestral Activa: 01 Marzo al 30 Abril 2027"
-        }
-    else:
-        _CURRENT_ACTIVE_WINDOW = {
-            "start_date": "2027-05-01",
-            "end_date": "2027-05-31",
-            "fase_nombre": "Ventana Final: 01 Mayo al 31 Mayo 2027"
-        }
+    try:
+        dt_op = datetime.strptime(op_date, "%Y-%m-%d")
+    except Exception:
+        dt_op = datetime.now(PERU_TZ)
+        op_date = dt_op.strftime("%Y-%m-%d")
 
+    # Ventana dinámica (America/Lima): nunca corta el 30/12 ni el 31/12; cubre mínimo +90 días y al menos hasta 2027-03-04
+    dyn_end = max((dt_op + timedelta(days=90)).strftime("%Y-%m-%d"), "2027-03-04")
+    if dyn_end > "2027-05-31":
+        dyn_end = "2027-05-31"
+
+    if op_date <= "2026-10-31":
+        dyn_start = "2026-10-12"
+    elif op_date <= "2026-12-31":
+        dyn_start = "2026-11-01"
+    else:
+        dyn_start = (dt_op - timedelta(days=14)).strftime("%Y-%m-%d")
+
+    _CURRENT_ACTIVE_WINDOW = {
+        "start_date": dyn_start,
+        "end_date": dyn_end,
+        "fase_nombre": f"Ventana Dinámica Activa: {dyn_start} al {dyn_end}"
+    }
     return _CURRENT_ACTIVE_WINDOW["start_date"], _CURRENT_ACTIVE_WINDOW["end_date"]
 
 _SYNCED_EXTERNAL_FD_FIXTURES = []
@@ -22712,6 +22714,75 @@ def actualizar_ratings_reales(descargar=None):
             except Exception:
                 partidos_descartados += 1
 
+    # Respaldo adicional con actas reales verificadas en MatchEnrichmentCache (sin datos simulados)
+    if not partidos and "MatchEnrichmentCache" in globals():
+        try:
+            seen_mc = set()
+            for _ck, entry in list(getattr(MatchEnrichmentCache, "_MEM_CACHE", {}).items()):
+                if not isinstance(entry, dict) or entry.get("simulado"):
+                    continue
+                gh = entry.get("score_home")
+                ga = entry.get("score_away")
+                if gh is None or ga is None:
+                    continue
+                h_n = str(entry.get("local") or entry.get("home_team") or "").strip()
+                a_n = str(entry.get("visitante") or entry.get("away_team") or "").strip()
+                f_iso_c = str(entry.get("fecha") or entry.get("fecha_partido") or "")[:10]
+                if not (h_n and a_n and re.match(r"^\d{4}-\d{2}-\d{2}$", f_iso_c)):
+                    continue
+                dk = (f_iso_c, _norm_equipo(h_n), _norm_equipo(a_n))
+                if dk in seen_mc:
+                    continue
+                seen_mc.add(dk)
+                partidos.append({
+                    "f": datetime.strptime(f_iso_c, "%Y-%m-%d").date(),
+                    "f_iso": f_iso_c,
+                    "h": h_n, "a": a_n,
+                    "gh": int(gh), "ga": int(ga),
+                    "liga": entry.get("competicion") or entry.get("liga") or "Competición Oficial",
+                    "cod": entry.get("codigo_liga") or "OFL",
+                    "tipo_entidad": entry.get("tipo_entidad") or "club",
+                    "referees": [],
+                })
+        except Exception:
+            pass
+
+    # Respaldo adicional desde VERIFIED_TEAM_HISTORY (solo registros oficiales verificados no simulados)
+    if not partidos and "VERIFIED_TEAM_HISTORY" in globals() and VERIFIED_TEAM_HISTORY:
+        try:
+            seen_vh = set()
+            for eq_norm, hist_list in list(VERIFIED_TEAM_HISTORY.items()):
+                for m in (hist_list or []):
+                    if m.get("simulado") or not m.get("es_oficial", True):
+                        continue
+                    if m.get("gf") is None or m.get("gc") is None:
+                        continue
+                    f_iso_c = str(m.get("fecha") or "")[:10]
+                    rival = str(m.get("rival") or "").strip()
+                    if not (rival and re.match(r"^\d{4}-\d{2}-\d{2}$", f_iso_c)):
+                        continue
+                    cond = str(m.get("condicion") or "L").upper()
+                    if cond == "L":
+                        h_n, a_n, gh, ga = eq_norm, rival, int(m["gf"]), int(m["gc"])
+                    else:
+                        h_n, a_n, gh, ga = rival, eq_norm, int(m["gc"]), int(m["gf"])
+                    dk = (f_iso_c, _norm_equipo(h_n), _norm_equipo(a_n))
+                    if dk in seen_vh:
+                        continue
+                    seen_vh.add(dk)
+                    partidos.append({
+                        "f": datetime.strptime(f_iso_c, "%Y-%m-%d").date(),
+                        "f_iso": f_iso_c,
+                        "h": h_n, "a": a_n,
+                        "gh": gh, "ga": ga,
+                        "liga": m.get("competicion") or "Competición Oficial",
+                        "cod": m.get("codigo_liga") or "OFL",
+                        "tipo_entidad": m.get("tipo_entidad") or "club",
+                        "referees": [],
+                    })
+        except Exception:
+            pass
+
     if not partidos:
         causa_vacio = "FOOTBALL_API_KEY_NO_CONFIGURADA" if not FootballDataOrgClient._get_api_key() else (
             errores_api[0]["error"] if errores_api else "SIN_PARTIDOS_FINALIZADOS_DISPONIBLES"
@@ -22886,7 +22957,7 @@ def ensure_fixtures_date_index(force: bool = False):
     _FIXTURES_INDEX_SIG = sig
 
 try:
-    ensure_fixtures_date_index(force=True)
+    invalidate_calendar_caches(rebuild_pool=False)
     SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
     preload_active_team_logos()
 except Exception:
@@ -22896,7 +22967,7 @@ def _arranque_ratings():
     time.sleep(5)
     try:
         CalendarSyncService.load_persisted_fd_calendar()
-        CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=35)
+        CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=90)
         ensure_fixtures_date_index(force=True)
         actualizar_ratings_reales()
         SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
@@ -24027,7 +24098,7 @@ def create_app() -> Flask:
             rotacion_version = str(rot_st.get("fecha_rotacion") or rot_st.get("idempotency_key") or "init")
             top3_fecha_pub = str(rot_st.get("fecha_partidos_publicada") or fecha_publicada_cartelera)
             cache_key = (
-                f"{target_featured_date}|{req_modo}|{sync_meta['data_version']}|"
+                f"{target_featured_date}|{req_modo}|v{int(str(request.args.get('incluir_ventana') or '').strip().lower() in ('1','true','si'))}|{sync_meta['data_version']}|"
                 f"{top3_fecha_pub}|{today_str}|{rotacion_version}|"
                 f"{chr(44).join(sorted(get_disabled_competitions()))}|{len(ALL_FIXTURES_POOL)}|{id(ALL_FIXTURES_POOL)}"
             )
@@ -24049,13 +24120,17 @@ def create_app() -> Flask:
             cache_q_start = SportsAnalyticsEngine._PERF_COUNTERS["cache_queries"]
             scans_start = SportsAnalyticsEngine._PERF_COUNTERS["history_scans"]
 
+            incluir_ventana = str(request.args.get("incluir_ventana") or "").strip().lower() in ("1", "true", "si")
             _, active_end_date = get_active_calendar_window()
-            fechas_activas = [
-                d for d in _FIXTURES_DATES_SORTED
-                if today_str <= d <= active_end_date
-            ]
-            if target_featured_date and target_featured_date in _FIXTURES_BY_DATE_INDEX and target_featured_date not in fechas_activas:
-                fechas_activas = sorted(fechas_activas + [target_featured_date])
+            if req_fecha and not incluir_ventana:
+                fechas_activas = [target_featured_date] if target_featured_date in _FIXTURES_BY_DATE_INDEX else []
+            else:
+                fechas_activas = [
+                    d for d in _FIXTURES_DATES_SORTED
+                    if today_str <= d <= active_end_date
+                ]
+                if target_featured_date and target_featured_date in _FIXTURES_BY_DATE_INDEX and target_featured_date not in fechas_activas:
+                    fechas_activas = sorted(fechas_activas + [target_featured_date])
             matches_hoy = list(_FIXTURES_BY_DATE_INDEX.get(target_featured_date, []))
             hay_partidos_hoy = len(matches_hoy) > 0
             # Si el usuario pide una fecha explícita (?fecha=YYYY-MM-DD), respetar esa fecha exacta
@@ -26283,6 +26358,17 @@ def create_app() -> Flask:
     # ----------------------------------------------------------------------------------
     @app.route("/api/v1/datos/estado", methods=["GET"])
     def api_datos_estado():
+        with _RATINGS_LOCK:
+            vacio = int(RATINGS_ESTADO.get("equipos_con_datos") or 0) == 0
+        if vacio and (
+            bool(globals().get("_VERIFIED_RESULTS_CACHE"))
+            or bool(globals().get("VERIFIED_TEAM_HISTORY"))
+            or bool(getattr(MatchEnrichmentCache, "_MEM_CACHE", {}))
+        ):
+            try:
+                actualizar_ratings_reales(descargar=lambda _c, _f: [])
+            except Exception:
+                pass
         with _RATINGS_LOCK:
             return jsonify({"success": True, **RATINGS_ESTADO}), 200
 
