@@ -269,8 +269,8 @@
                         </div>
 
                         <div class="flex items-center gap-2 flex-wrap">
-                            <button onclick="reproducirAudioTop5Completo()" id="btn-audio-top5-full" class="bg-[#0d1b18] hover:bg-emerald-950 text-[#00e676] border border-emerald-500/40 text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center gap-2 transition shadow-md cursor-pointer" title="Escuchar el resumen narrado por voz de los 3 destacados">
-                                <i class="fa-solid fa-volume-high text-sm"></i> <span>Escuchar Top 3 (Voz IA)</span>
+                            <button onclick="reproducirBriefingDiario60s()" id="btn-audio-top3-briefing" class="bg-[#0d1b18] hover:bg-emerald-950 text-[#00e676] border border-emerald-500/40 text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center gap-2 transition shadow-md cursor-pointer" title="Escuchar briefing narrado de 60 segundos con los 3 partidos del día">
+                                <i class="fa-solid fa-headphones text-sm"></i> <span>Escuchar Resumen 60s</span>
                             </button>
                             <button onclick="dispararParlayTelegram()" id="btn-disparar-parlay-tg" class="solo-admin hidden bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center gap-2 transition shadow-lg cursor-pointer" title="Enviar Top 3 directamente al canal VIP de Telegram">
                                 <i class="fa-brands fa-telegram text-base"></i> <span>Enviar Top 3 a Telegram VIP</span>
@@ -320,6 +320,24 @@
                     <div id="top3-cards-container" class="space-y-3.5 relative z-10 w-full">
                         <div class="text-xs text-slate-400 text-center py-8">
                             <i class="fa-solid fa-spinner fa-spin mr-2"></i> Cargando señales estadísticas del Top 3...
+                        </div>
+                    </div>
+
+                    <!-- Modo Reto Escalera del Día (3 Pasos) -->
+                    <div id="escalera-daily-panel" class="bg-[#0b1715]/95 border border-emerald-500/30 rounded-2xl p-4 space-y-3 relative z-10">
+                        <div class="flex items-center justify-between flex-wrap gap-2">
+                            <div class="flex items-center gap-2">
+                                <i class="fa-solid fa-stairs text-[#00e676] text-sm"></i>
+                                <span class="text-xs font-black uppercase tracking-wider text-white">Reto Escalera del Día (3 Pasos Seguros)</span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <label class="text-[10px] text-slate-400 font-bold">Banca inicial (S/):</label>
+                                <input type="number" id="escalera-banca-input" value="20" min="5" max="10000" class="w-20 bg-baseDark border border-emerald-800/70 rounded-lg px-2 py-1 text-xs text-white font-mono">
+                                <button onclick="cargarEscaleraDiaria()" class="bg-[#00e676] hover:bg-emerald-400 text-slate-950 font-black text-[11px] px-3 py-1 rounded-lg transition cursor-pointer">Calcular</button>
+                            </div>
+                        </div>
+                        <div id="escalera-steps-container" class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                            <div class="text-slate-400 col-span-full text-[11px]">Pulsa "Calcular" para generar la ruta escalera de hoy...</div>
                         </div>
                     </div>
 
@@ -417,6 +435,48 @@
                         </div>
                     </div>
 
+                    <!-- Constructor Inteligente de Combinadas (2 a 5 Selecciones) -->
+                    <div id="smart-parlay-builder-box" class="bg-baseDark/90 border border-emerald-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
+                        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-cardBorder pb-3">
+                            <div>
+                                <span class="text-[10px] font-black uppercase tracking-wider text-accentGreen">🛠️ Arma tu propia combinada</span>
+                                <h3 class="text-sm sm:text-base font-black text-white m-0">Constructor Inteligente (2 a 5 Selecciones)</h3>
+                                <p class="text-[11px] text-slate-400 m-0">Detecta contradicciones entre mercados y sugiere automáticamente 1 reemplazo más seguro.</p>
+                            </div>
+                            <button onclick="limpiarConstructorSmart()" class="text-[11px] text-slate-400 hover:text-white border border-cardBorder px-2.5 py-1 rounded-lg cursor-pointer">Limpiar boleto</button>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                            <select id="smart-match-select" class="bg-cardDark border border-cardBorder rounded-xl px-3 py-2 text-xs text-white">
+                                <option value="">Selecciona un partido del día...</option>
+                            </select>
+                            <select id="smart-market-select" class="bg-cardDark border border-cardBorder rounded-xl px-3 py-2 text-xs text-white">
+                                <option value="OVER_1_5">Más de 1.5 Goles</option>
+                                <option value="OVER_2_5">Más de 2.5 Goles</option>
+                                <option value="UNDER_2_5">Menos de 2.5 Goles</option>
+                                <option value="BTTS_SI">Ambos Equipos Anotan (Sí)</option>
+                                <option value="1X">Local o Empate (1X)</option>
+                                <option value="X2">Empate o Visita (X2)</option>
+                                <option value="1">Victoria Local (1)</option>
+                                <option value="2">Victoria Visitante (2)</option>
+                                <option value="X">Empate (X)</option>
+                                <option value="CORNERS_OVER_8_5">Más de 8.5 Córners</option>
+                                <option value="CARDS_OVER_3_5">Más de 3.5 Tarjetas</option>
+                            </select>
+                            <button onclick="agregarSeleccionSmartParlay()" class="bg-accentGreen hover:bg-emerald-400 text-slate-950 font-black text-xs px-4 py-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5">
+                                <i class="fa-solid fa-plus"></i> Agregar Selección
+                            </button>
+                        </div>
+
+                        <div id="smart-builder-list" class="space-y-2 text-xs text-slate-400">Agrega entre 2 y 5 selecciones para evaluar probabilidad conjunta y contradicciones.</div>
+                        <div id="smart-builder-alerts" class="space-y-2"></div>
+                        <div id="smart-builder-summary" class="hidden grid grid-cols-3 gap-2.5 text-center pt-2 border-t border-cardBorder">
+                            <div class="bg-cardDark p-2.5 rounded-xl border border-cardBorder"><span class="text-[10px] text-slate-400 block">Probabilidad Conjunta</span><span id="smart-prob-total" class="text-base font-black text-accentGreen font-mono">--%</span></div>
+                            <div class="bg-cardDark p-2.5 rounded-xl border border-cardBorder"><span class="text-[10px] text-slate-400 block">Cuota Justa</span><span id="smart-cuota-total" class="text-base font-black text-amber-400 font-mono">@--</span></div>
+                            <div class="bg-cardDark p-2.5 rounded-xl border border-cardBorder"><span class="text-[10px] text-slate-400 block">Nivel de Riesgo</span><span id="smart-riesgo-total" class="text-xs font-black text-white mt-1 block">--</span></div>
+                        </div>
+                    </div>
+
                     <!-- Barra inferior de acciones del boleto -->
                     <div class="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-cardBorder">
                         <button onclick="copiarBoletoParlay()" id="btn-copiar-boleto" class="bg-cardDark hover:bg-slate-800 text-slate-200 border border-cardBorder text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer">
@@ -479,6 +539,28 @@
                             <span class="w-2 h-2 rounded-full bg-accentGreen animate-pulse"></span>
                             <span id="destacados-fecha-label" class="font-bold">Partidos de Hoy • 26 Octubre 2026</span>
                         </div>
+                    </div>
+                    <!-- Filtros Rápidos por Mercado -->
+                    <div id="filtros-mercado-bar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2 px-1">
+                        <button onclick="filtrarCarruselMercado('todos')" data-filtro="todos" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-black border border-accentGreen bg-emerald-950 text-accentGreen whitespace-nowrap cursor-pointer">⚡ Todos</button>
+                        <button onclick="filtrarCarruselMercado('over25')" data-filtro="over25" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">⚽ Más Goles (+2.5)</button>
+                        <button onclick="filtrarCarruselMercado('btts')" data-filtro="btts" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">🎯 Ambos Anotan</button>
+                        <button onclick="filtrarCarruselMercado('corners')" data-filtro="corners" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">🚩 Más Córners</button>
+                        <button onclick="filtrarCarruselMercado('cards')" data-filtro="cards" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">🟨 Más Tarjetas</button>
+                        <button onclick="filtrarCarruselMercado('favorito')" data-filtro="favorito" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">🛡️ Favorito Sólido</button>
+                        <button onclick="abrirComparadorPartidos()" class="ml-auto px-2.5 py-1 rounded-lg text-[10px] font-black border border-cyan-500/40 bg-cyan-950/60 text-cyan-300 hover:bg-cyan-900/60 whitespace-nowrap cursor-pointer">⚖️ Comparar A vs B</button>
+                    </div>
+                    <div id="comparador-panel" class="hidden bg-cardDark border border-cyan-500/40 rounded-2xl p-4 mb-3 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-black text-cyan-300">⚖️ Comparador Cuantitativo: Partido A vs Partido B</span>
+                            <button onclick="document.getElementById('comparador-panel').classList.add('hidden')" class="text-xs text-slate-400 hover:text-white cursor-pointer">✕ Cerrar</button>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <select id="cmp-select-a" class="bg-baseDark border border-cardBorder rounded-xl px-2.5 py-1.5 text-xs text-white"></select>
+                            <select id="cmp-select-b" class="bg-baseDark border border-cardBorder rounded-xl px-2.5 py-1.5 text-xs text-white"></select>
+                            <button onclick="ejecutarComparacionPartidos()" class="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl cursor-pointer">Comparar</button>
+                        </div>
+                        <div id="comparador-resultado" class="text-xs text-slate-300"></div>
                     </div>
                     <div id="carousel-cards" class="flex gap-3 overflow-x-auto no-scrollbar py-1 w-full scroll-smooth">
                         <div class="text-xs text-slate-500 py-3">Cargando pronósticos calculados...</div>
@@ -2622,6 +2704,7 @@
                 };
                 if (document.getElementById('destacados-count')) document.getElementById('destacados-count').innerText = `(${destacados.length})`;
                 renderizarCarrusel(destacados);
+                if (typeof poblarSelectoresJornada === 'function') poblarSelectoresJornada();
                 iniciarAutoSyncUI();
             } catch (e) {
                 console.error("Error en cargarDatosCartelera:", e);
@@ -3409,6 +3492,208 @@
                 }
             } catch (e) { notificar("Fallo al simular."); }
             finally { if (btn) btn.innerHTML = `<i class="fa-solid fa-check"></i> Simulación Lista`; }
+        }
+
+        // =========================================================================
+        // FILTROS RÁPIDOS, CONSTRUCTOR INTELIGENTE, ESCALERA, COMPARADOR Y BRIEFING
+        // =========================================================================
+        let _filtroMercadoActivo = 'todos';
+        function filtrarCarruselMercado(filtro) {
+            _filtroMercadoActivo = filtro || 'todos';
+            document.querySelectorAll('.btn-filtro-mercado').forEach(b => {
+                const act = b.dataset.filtro === _filtroMercadoActivo;
+                b.className = act
+                    ? 'btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-black border border-accentGreen bg-emerald-950 text-accentGreen whitespace-nowrap cursor-pointer'
+                    : 'btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer';
+            });
+            const base = Array.isArray(window.globalDestacadosMemoria) ? [...window.globalDestacadosMemoria] : [];
+            const fr = (d, k) => Number((d.filtros_rapidos || {})[k] || 0);
+            if (_filtroMercadoActivo === 'over25') base.sort((a, b) => fr(b, 'over_2_5') - fr(a, 'over_2_5'));
+            else if (_filtroMercadoActivo === 'btts') base.sort((a, b) => fr(b, 'btts') - fr(a, 'btts'));
+            else if (_filtroMercadoActivo === 'corners') base.sort((a, b) => fr(b, 'avg_corners') - fr(a, 'avg_corners'));
+            else if (_filtroMercadoActivo === 'cards') base.sort((a, b) => fr(b, 'avg_cards') - fr(a, 'avg_cards'));
+            else if (_filtroMercadoActivo === 'favorito') base.sort((a, b) => fr(b, 'favorito_pct') - fr(a, 'favorito_pct'));
+            renderizarCarrusel(base);
+        }
+
+        function poblarSelectoresJornada() {
+            const lista = Array.isArray(window.globalDestacadosMemoria) ? window.globalDestacadosMemoria : [];
+            const opts = lista.map(d => `<option value="${esc(d.id_partido)}">${esc(d.partido)} (${esc(d.liga)})</option>`).join('');
+            const sm = document.getElementById('smart-match-select');
+            if (sm && lista.length) sm.innerHTML = `<option value="">Selecciona un partido del día...</option>${opts}`;
+            const sa = document.getElementById('cmp-select-a');
+            const sb = document.getElementById('cmp-select-b');
+            if (sa && sb && lista.length >= 2) {
+                sa.innerHTML = opts;
+                sb.innerHTML = opts;
+                sb.selectedIndex = 1;
+            }
+        }
+
+        let _smartParlaySelections = [];
+        function limpiarConstructorSmart() {
+            _smartParlaySelections = [];
+            const listEl = document.getElementById('smart-builder-list');
+            const alertEl = document.getElementById('smart-builder-alerts');
+            const sumEl = document.getElementById('smart-builder-summary');
+            if (listEl) listEl.innerText = 'Agrega entre 2 y 5 selecciones para evaluar probabilidad conjunta y contradicciones.';
+            if (alertEl) alertEl.innerHTML = '';
+            if (sumEl) sumEl.classList.add('hidden');
+        }
+
+        async function agregarSeleccionSmartParlay() {
+            poblarSelectoresJornada();
+            const mid = document.getElementById('smart-match-select')?.value;
+            const mcode = document.getElementById('smart-market-select')?.value || 'OVER_1_5';
+            if (!mid) return;
+            if (_smartParlaySelections.length >= 5) return;
+            _smartParlaySelections.push({ id_partido: mid, mercado: mcode });
+            await evaluarSmartParlayBuilder();
+        }
+
+        async function quitarSeleccionSmart(idx) {
+            _smartParlaySelections.splice(idx, 1);
+            if (_smartParlaySelections.length < 2) {
+                const listEl = document.getElementById('smart-builder-list');
+                if (listEl) listEl.innerHTML = _smartParlaySelections.map((s, i) => `<div class="flex justify-between bg-cardDark p-2 rounded-lg"><span>${esc(s.id_partido)} • ${esc(s.mercado)}</span><button onclick="quitarSeleccionSmart(${i})" class="text-rose-400">Quitar</button></div>`).join('') || 'Agrega entre 2 y 5 selecciones.';
+                document.getElementById('smart-builder-summary')?.classList.add('hidden');
+                return;
+            }
+            await evaluarSmartParlayBuilder();
+        }
+
+        let _ultimaSugerenciaSmart = null;
+        async function evaluarSmartParlayBuilder() {
+            const listEl = document.getElementById('smart-builder-list');
+            const alertEl = document.getElementById('smart-builder-alerts');
+            const sumEl = document.getElementById('smart-builder-summary');
+            if (_smartParlaySelections.length < 2) {
+                if (listEl) listEl.innerHTML = `<div class="text-amber-300">Tienes 1 selección. Agrega al menos 1 más para evaluar tu combinada.</div>`;
+                return;
+            }
+            const res = await fetch(`${API_BASE}/api/v1/parlay/smart-builder`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+                body: JSON.stringify({ selecciones: _smartParlaySelections })
+            });
+            const data = await res.json();
+            if (!data.success) {
+                if (alertEl) alertEl.innerHTML = `<div class="text-rose-400 text-xs">${esc(data.error)}</div>`;
+                return;
+            }
+            if (listEl) {
+                listEl.innerHTML = (data.selecciones || []).map((s, i) => `
+                    <div class="flex items-center justify-between bg-cardDark border border-cardBorder rounded-xl px-3 py-2">
+                        <div><strong class="text-white">${esc(s.partido)}</strong> <span class="text-accentGreen font-bold">• ${esc(s.mercado)}</span></div>
+                        <div class="flex items-center gap-3 font-mono">
+                            <span class="text-emerald-400 font-bold">${s.probabilidad}%</span>
+                            <span class="text-amber-400">@${s.cuota_justa}</span>
+                            <button onclick="quitarSeleccionSmart(${i})" class="text-rose-400 hover:text-rose-300 cursor-pointer">✕</button>
+                        </div>
+                    </div>
+                `).join('');
+            }
+            let alertsHtml = '';
+            (data.contradicciones || []).forEach(c => {
+                alertsHtml += `<div class="bg-rose-950/60 border border-rose-500/50 text-rose-300 rounded-xl px-3 py-2 text-xs font-bold">⚠️ Contradicción: ${esc(c)}</div>`;
+            });
+            (data.advertencias || []).forEach(a => {
+                alertsHtml += `<div class="bg-amber-950/50 border border-amber-500/40 text-amber-300 rounded-xl px-3 py-2 text-xs">ℹ️ ${esc(a)}</div>`;
+            });
+            _ultimaSugerenciaSmart = data.sugerencia_reemplazo || null;
+            if (_ultimaSugerenciaSmart) {
+                alertsHtml += `<div class="bg-emerald-950/60 border border-emerald-500/50 text-emerald-200 rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2 flex-wrap">
+                    <span>💡 ${esc(_ultimaSugerenciaSmart.motivo)} (Subiría a <strong>${_ultimaSugerenciaSmart.nueva_probabilidad_conjunta}%</strong>)</span>
+                    <button onclick="aplicarReemplazoSmart()" class="bg-accentGreen text-slate-950 font-black px-2.5 py-1 rounded-lg text-[11px] cursor-pointer">Aplicar Reemplazo</button>
+                </div>`;
+            }
+            if (alertEl) alertEl.innerHTML = alertsHtml;
+            if (sumEl) {
+                sumEl.classList.remove('hidden');
+                document.getElementById('smart-prob-total').innerText = `${data.probabilidad_conjunta_pct}%`;
+                document.getElementById('smart-cuota-total').innerText = `@${data.cuota_justa_combinada}`;
+                document.getElementById('smart-riesgo-total').innerText = data.nivel_riesgo;
+            }
+        }
+
+        async function aplicarReemplazoSmart() {
+            if (!_ultimaSugerenciaSmart) return;
+            const repId = _ultimaSugerenciaSmart.reemplazar_id;
+            const np = _ultimaSugerenciaSmart.nuevo_pick;
+            const idx = _smartParlaySelections.findIndex(x => x.id_partido === repId);
+            if (idx >= 0 && np) {
+                _smartParlaySelections[idx] = { id_partido: np.id_partido, mercado: np.mercado_code };
+                await evaluarSmartParlayBuilder();
+            }
+        }
+
+        async function cargarEscaleraDiaria() {
+            const banca = document.getElementById('escalera-banca-input')?.value || 20;
+            const cont = document.getElementById('escalera-steps-container');
+            if (cont) cont.innerHTML = `<div class="text-slate-400 col-span-full">Calculando ruta escalera...</div>`;
+            const res = await fetch(`${API_BASE}/api/v1/escalera/daily?banca=${encodeURIComponent(banca)}`);
+            const data = await res.json();
+            if (!data.success || !data.pasos || !data.pasos.length) {
+                if (cont) cont.innerHTML = `<div class="text-slate-400 col-span-full">Sin pasos disponibles para la jornada.</div>`;
+                return;
+            }
+            if (cont) {
+                cont.innerHTML = data.pasos.map(p => `
+                    <div class="bg-baseDark border border-emerald-800/60 rounded-xl p-3 space-y-1">
+                        <div class="flex justify-between text-[10px] font-mono text-[#00e676] font-bold"><span>PASO ${p.paso}</span><span>${p.probabilidad}% (@${p.cuota_justa})</span></div>
+                        <div class="font-black text-white text-xs truncate">${esc(p.partido)}</div>
+                        <div class="text-[11px] text-lime-400 font-bold">${esc(p.mercado)}</div>
+                        <div class="text-[10px] text-slate-400 font-mono pt-1 border-t border-cardBorder">S/ ${p.banca_entrada} → <strong class="text-white">S/ ${p.banca_salida}</strong></div>
+                    </div>
+                `).join('') + `<div class="col-span-full text-[11px] text-emerald-300 font-mono">Proyección final: <strong>S/ ${data.banca_final_proyectada}</strong> (${data.multiplicador_total}x) • Probabilidad de completar 3 pasos: <strong>${data.probabilidad_completar_pct}%</strong></div>`;
+            }
+        }
+
+        function abrirComparadorPartidos() {
+            poblarSelectoresJornada();
+            document.getElementById('comparador-panel')?.classList.remove('hidden');
+        }
+
+        async function ejecutarComparacionPartidos() {
+            const idA = document.getElementById('cmp-select-a')?.value;
+            const idB = document.getElementById('cmp-select-b')?.value;
+            const out = document.getElementById('comparador-resultado');
+            if (!idA || !idB || idA === idB) {
+                if (out) out.innerHTML = `<span class="text-amber-300">Selecciona dos partidos distintos.</span>`;
+                return;
+            }
+            const res = await fetch(`${API_BASE}/api/v1/partidos/comparar?id_a=${encodeURIComponent(idA)}&id_b=${encodeURIComponent(idB)}`);
+            const d = await res.json();
+            if (!d.success) {
+                if (out) out.innerHTML = `<span class="text-rose-400">${esc(d.error)}</span>`;
+                return;
+            }
+            const cardCmp = (p) => `
+                <div class="bg-baseDark border ${d.mas_estable === p.id_partido ? 'border-accentGreen' : 'border-cardBorder'} rounded-xl p-3 space-y-1">
+                    <div class="font-black text-white">${esc(p.partido)} ${d.mas_estable === p.id_partido ? '🏆' : ''}</div>
+                    <div class="text-[11px] text-accentGreen font-bold">${esc(p.pick_principal)} (${p.confianza_pct}%)</div>
+                    <div class="text-[11px] text-slate-300 font-mono">xG Total: ${p.xg_total} • Córners: ${p.avg_corners ?? 'No estimable'} • Tarjetas: ${p.avg_cards ?? 'No estimable'}</div>
+                    <div class="text-[11px] text-slate-400 font-mono">Riesgo Empate: ${p.riesgo_empate_pct}% • Muestra mín: ${p.muestra_minima} • Estabilidad: ${p.indice_estabilidad}</div>
+                </div>`;
+            if (out) out.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${cardCmp(d.partido_a)}${cardCmp(d.partido_b)}</div><p class="mt-2 text-cyan-300 font-semibold">${esc(d.veredicto)}</p>`;
+        }
+
+        let _briefingAudioObj = null;
+        async function reproducirBriefingDiario60s() {
+            const btn = document.getElementById('btn-audio-top3-briefing');
+            if (btn) btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-sm"></i> <span>Generando briefing...</span>`;
+            try {
+                if (_briefingAudioObj) { _briefingAudioObj.pause(); _briefingAudioObj = null; }
+                const url = `${API_BASE}/api/v1/voice/daily-briefing?voice=gonzalo`;
+                _briefingAudioObj = new Audio(url);
+                await _briefingAudioObj.play();
+                if (btn) btn.innerHTML = `<i class="fa-solid fa-volume-high text-sm"></i> <span>Reproduciendo 60s...</span>`;
+                _briefingAudioObj.onended = () => {
+                    if (btn) btn.innerHTML = `<i class="fa-solid fa-headphones text-sm"></i> <span>Escuchar Resumen 60s</span>`;
+                };
+            } catch (e) {
+                if (btn) btn.innerHTML = `<i class="fa-solid fa-headphones text-sm"></i> <span>Escuchar Resumen 60s</span>`;
+            }
         }
 
         if (document.readyState === 'loading') {
