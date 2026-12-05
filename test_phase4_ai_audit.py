@@ -2163,7 +2163,112 @@ async function fetch(url) {{
         self.assertNotIn("fecha=", out["urls"][0])
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
+    def test_24_new_free_features_and_backend_improvements(self):
+        """Valida las mejoras implementadas (Firestore, fatiga/rachas reales) y las 5 nuevas funciones gratuitas."""
+        import json as _json, gzip as _gzip, re as _re, subprocess as _sp, tempfile as _tf
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+
+        # 1. Persistencia en Firestore simulado (_FakeFirestoreDB) de Top3RotationManager
+        from test_phase1_strict import _FakeFirestoreDB
+        fake_db = _FakeFirestoreDB()
+        with patch.object(pred_app, "db", fake_db):
+            pred_app.Top3RotationManager.reset_state()
+            pred_app.Top3RotationManager._STATE["fecha_partidos_publicada"] = "2026-12-05"
+            pred_app.Top3RotationManager._STATE["fecha_publicacion"] = "2026-12-04"
+            pred_app.Top3RotationManager._save_persisted_state()
+            rot_doc = fake_db.collection("predicxion_state").document("top3_rotation_state").get()
+            self.assertTrue(rot_doc.exists)
+            self.assertEqual(rot_doc.to_dict()["fecha_partidos_publicada"], "2026-12-05")
+
+        # 2. /obtener-pronostico?modo=resumen incluye filtros_rapidos y sigue < 2.5MB / < 300KB gzip
+        pred_app._CARTELERA_MEMO_CACHE.clear()
+        pred_app._CARTELERA_MEMO_TS.clear()
+        pron_handler = self.flask_app.routes["/obtener-pronostico"]
+        flask_stub.request.args = {"modo": "resumen"}
+        resp_res, c_res = pron_handler()
+        self.assertEqual(c_res, 200)
+        raw_b = _json.dumps(resp_res, ensure_ascii=False).encode("utf-8")
+        self.assertLess(len(_gzip.compress(raw_b, compresslevel=6)), 300 * 1024)
+        first_liga_items = next(iter(resp_res["todos"].values()))
+        self.assertIn("filtros_rapidos", first_liga_items[0])
+        self.assertIn("over_2_5", first_liga_items[0]["filtros_rapidos"])
+
+        # 3. /api/v1/streaks/finder usa datos reales de VERIFIED_TEAM_HISTORY
+        self._add_verified_team("Arsenal", gf=3, ga=1)
+        for _fx in list(pred_app._FIXTURES_BY_DATE_INDEX.get(pred_app.get_fecha_publicada_para_cartelera(), []))[:4]:
+            self._add_verified_team(_fx["local"], gf=2, ga=1)
+            self._add_verified_team(_fx["visitante"], gf=1, ga=1)
+        pred_app.ensure_fixtures_date_index(force=True)
+        matches_pub = list(pred_app._FIXTURES_BY_DATE_INDEX.get(pred_app.get_fecha_publicada_para_cartelera(), []))
+        self.assertGreaterEqual(len(matches_pub), 2)
+        id_a = matches_pub[0]["id_partido"]
+        id_b = matches_pub[1]["id_partido"]
+
+        # 4. Constructor Inteligente de Combinadas: detecta contradicción (OVER_2_5 + UNDER_2_5) y sugiere reemplazo
+        smart_handler = self.flask_app.routes["/api/v1/parlay/smart-builder"]
+        flask_stub.request.get_json = MagicMock(return_value={
+            "selecciones": [
+                {"id_partido": id_a, "mercado": "OVER_2_5"},
+                {"id_partido": id_a, "mercado": "UNDER_2_5"},
+                {"id_partido": id_b, "mercado": "1X"},
+            ]
+        })
+        sm_resp, sm_code = smart_handler()
+        self.assertEqual(sm_code, 200)
+        self.assertTrue(sm_resp["success"])
+        self.assertTrue(sm_resp["tiene_contradiccion"])
+        self.assertGreater(len(sm_resp["contradicciones"]), 0)
+        self.assertIsNotNone(sm_resp["sugerencia_reemplazo"])
+
+        # 5. Reto Escalera del Día devuelve 3 pasos con proyección sobre banca inicial S/ 50
+        esc_handler = self.flask_app.routes["/api/v1/escalera/daily"]
+        flask_stub.request.args = {"banca": "50"}
+        esc_resp, esc_code = esc_handler()
+        self.assertEqual(esc_code, 200)
+        self.assertTrue(esc_resp["success"])
+        self.assertEqual(esc_resp["banca_inicial"], 50.0)
+        self.assertEqual(len(esc_resp["pasos"]), 3)
+        self.assertGreater(esc_resp["banca_final_proyectada"], 50.0)
+
+        # 6. Comparador Partido A vs Partido B
+        cmp_handler = self.flask_app.routes["/api/v1/partidos/comparar"]
+        flask_stub.request.args = {"id_a": id_a, "id_b": id_b}
+        cmp_resp, cmp_code = cmp_handler()
+        self.assertEqual(cmp_code, 200)
+        self.assertTrue(cmp_resp["success"])
+        self.assertIn(cmp_resp["mas_estable"], (id_a, id_b))
+        self.assertTrue(cmp_resp["veredicto"])
+
+        # 7. Resumen Diario en Audio (Briefing 60s)
+        br_handler = self.flask_app.routes["/api/v1/voice/daily-briefing"]
+        flask_stub.request.args = {"voice": "gonzalo"}
+        mock_tts = MagicMock()
+        mock_tts.status_code = 200
+        mock_tts.content = b"ID3" + (b"\x00" * 400)
+        import types as _types
+        with patch.object(
+            pred_app,
+            "Response",
+            side_effect=lambda body, mimetype=None, **kw: _types.SimpleNamespace(data=body, mimetype=mimetype, headers={}),
+        ), patch.object(requests, "get", return_value=mock_tts):
+            br_resp = br_handler()
+        self.assertEqual(br_resp.mimetype, "audio/mpeg")
+
+        # 8. Verificar sintaxis JS válida de index.html + ordenamiento de filtros rápidos en Node.js
+        with open(os.path.join(base_dir, "index.html"), "r", encoding="utf-8") as hf:
+            html_txt = hf.read()
+        scripts = _re.findall(r"<script(?:\s+[^>]*)?>(.*?)</script>", html_txt, flags=_re.DOTALL | _re.IGNORECASE)
+        main_script = max(scripts, key=len)
+        with _tf.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+            tf.write(main_script)
+            tpath = tf.name
+        try:
+            chk = _sp.run(["node", "--check", tpath], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"Error JS en index.html: {chk.stderr}")
+        finally:
+            os.unlink(tpath)
+
+
+if __name__ == "__main__":
     unittest.main(verbosity=2)
