@@ -441,24 +441,27 @@
                             <div>
                                 <span class="text-[10px] font-black uppercase tracking-wider text-accentGreen">🛠️ Arma tu propia combinada</span>
                                 <h3 class="text-sm sm:text-base font-black text-white m-0">Constructor Inteligente (2 a 5 Selecciones)</h3>
-                                <p class="text-[11px] text-slate-400 m-0">Detecta contradicciones entre mercados y sugiere automáticamente 1 reemplazo más seguro.</p>
+                                <p class="text-[11px] text-slate-400 m-0">Elige entre todos los partidos del día. Detecta contradicciones, calcula retorno estimado y sugiere 1 reemplazo más seguro.</p>
                             </div>
-                            <button onclick="limpiarConstructorSmart()" class="text-[11px] text-slate-400 hover:text-white border border-cardBorder px-2.5 py-1 rounded-lg cursor-pointer">Limpiar boleto</button>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <button onclick="sugerirCombinadaSeguraSmart()" class="text-[11px] bg-emerald-950 hover:bg-emerald-900 text-accentGreen border border-emerald-500/50 font-black px-2.5 py-1 rounded-lg cursor-pointer">✨ Sugerir Combinada Segura (3 picks)</button>
+                                <button onclick="limpiarConstructorSmart()" class="text-[11px] text-slate-400 hover:text-white border border-cardBorder px-2.5 py-1 rounded-lg cursor-pointer">Limpiar boleto</button>
+                            </div>
                         </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                            <select id="smart-match-select" class="bg-cardDark border border-cardBorder rounded-xl px-3 py-2 text-xs text-white">
+                        <div class="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+                            <select id="smart-match-select" class="md:col-span-2 bg-cardDark border border-cardBorder rounded-xl px-3 py-2 text-xs text-white">
                                 <option value="">Selecciona un partido del día...</option>
                             </select>
                             <select id="smart-market-select" class="bg-cardDark border border-cardBorder rounded-xl px-3 py-2 text-xs text-white">
-                                <option value="OVER_1_5">Más de 1.5 Goles</option>
+                                <option value="OVER_1_5">Más de 1.5 Goles (Seguro)</option>
+                                <option value="1X">Local o Empate (1X)</option>
+                                <option value="X2">Empate o Visita (X2)</option>
                                 <option value="OVER_2_5">Más de 2.5 Goles</option>
                                 <option value="UNDER_2_5">Menos de 2.5 Goles</option>
                                 <option value="BTTS_SI">Ambos Equipos Anotan (Sí)</option>
-                                <option value="1X">Local o Empate (1X)</option>
-                                <option value="X2">Empate o Visita (X2)</option>
-                                <option value="1">Victoria Local (1)</option>
-                                <option value="2">Victoria Visitante (2)</option>
+                                <option value="1">Gana Local (1)</option>
+                                <option value="2">Gana Visitante (2)</option>
                                 <option value="X">Empate (X)</option>
                                 <option value="CORNERS_OVER_8_5">Más de 8.5 Córners</option>
                                 <option value="CARDS_OVER_3_5">Más de 3.5 Tarjetas</option>
@@ -468,12 +471,16 @@
                             </button>
                         </div>
 
-                        <div id="smart-builder-list" class="space-y-2 text-xs text-slate-400">Agrega entre 2 y 5 selecciones para evaluar probabilidad conjunta y contradicciones.</div>
+                        <div id="smart-builder-list" class="space-y-2 text-xs text-slate-400">Agrega entre 2 y 5 selecciones o pulsa <strong class="text-accentGreen">✨ Sugerir Combinada Segura</strong> para empezar.</div>
                         <div id="smart-builder-alerts" class="space-y-2"></div>
-                        <div id="smart-builder-summary" class="hidden grid grid-cols-3 gap-2.5 text-center pt-2 border-t border-cardBorder">
+                        <div id="smart-builder-summary" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center pt-2 border-t border-cardBorder">
                             <div class="bg-cardDark p-2.5 rounded-xl border border-cardBorder"><span class="text-[10px] text-slate-400 block">Probabilidad Conjunta</span><span id="smart-prob-total" class="text-base font-black text-accentGreen font-mono">--%</span></div>
                             <div class="bg-cardDark p-2.5 rounded-xl border border-cardBorder"><span class="text-[10px] text-slate-400 block">Cuota Justa</span><span id="smart-cuota-total" class="text-base font-black text-amber-400 font-mono">@--</span></div>
                             <div class="bg-cardDark p-2.5 rounded-xl border border-cardBorder"><span class="text-[10px] text-slate-400 block">Nivel de Riesgo</span><span id="smart-riesgo-total" class="text-xs font-black text-white mt-1 block">--</span></div>
+                            <div class="bg-cardDark p-2.5 rounded-xl border border-cardBorder">
+                                <span class="text-[10px] text-slate-400 block">Retorno (S/ <input id="smart-stake-input" type="number" min="1" value="20" oninput="actualizarRetornoSmart()" class="w-12 bg-baseDark border border-cardBorder rounded px-1 text-center text-white font-mono text-[10px]">)</span>
+                                <span id="smart-retorno-total" class="text-base font-black text-cyan-300 font-mono">S/ --</span>
+                            </div>
                         </div>
                     </div>
 
@@ -2943,6 +2950,16 @@
                             </div>
                             <div class="font-black text-white text-xs truncate">${esc(d.local)}</div>
                             <div class="font-bold text-slate-400 text-xs truncate mt-0.5">${esc(d.visitante)}</div>
+                            ${(() => {
+                                const filtroAct = (typeof _filtroMercadoActivo !== 'undefined') ? _filtroMercadoActivo : 'todos';
+                                const frObj = d.filtros_rapidos || {};
+                                if (filtroAct === 'over25') return `<div class="mt-1.5 text-[10px] text-emerald-300 bg-emerald-950/70 px-2 py-1 rounded border border-emerald-500/40 font-mono font-bold">⚽ +2.5 Goles: ${Number(frObj.over_2_5 || 0).toFixed(1)}%</div>`;
+                                if (filtroAct === 'btts') return `<div class="mt-1.5 text-[10px] text-cyan-300 bg-cyan-950/70 px-2 py-1 rounded border border-cyan-500/40 font-mono font-bold">🎯 Ambos Anotan: ${Number(frObj.btts || 0).toFixed(1)}%</div>`;
+                                if (filtroAct === 'corners') return `<div class="mt-1.5 text-[10px] text-amber-300 bg-amber-950/70 px-2 py-1 rounded border border-amber-500/40 font-mono font-bold">🚩 Córners Promedio: ${Number(frObj.avg_corners || 0).toFixed(1)}</div>`;
+                                if (filtroAct === 'cards') return `<div class="mt-1.5 text-[10px] text-yellow-300 bg-yellow-950/70 px-2 py-1 rounded border border-yellow-500/40 font-mono font-bold">🟨 Tarjetas Promedio: ${Number(frObj.avg_cards || 0).toFixed(1)}</div>`;
+                                if (filtroAct === 'favorito') return `<div class="mt-1.5 text-[10px] text-lime-300 bg-emerald-950/70 px-2 py-1 rounded border border-lime-500/40 font-mono font-bold">🛡️ Favorito Sólido: ${Number(frObj.favorito_pct || 0).toFixed(1)}%</div>`;
+                                return '';
+                            })()}
                             ${bloqueadoDestacado
                                 ? `<div class="mt-2 text-[10px] text-amber-300/90 bg-baseDark/80 p-1.5 rounded border border-amber-500/30 truncate font-mono">🔒 Desbloquea todos los destacados con Pase Pro</div>`
                                 : `<div class="mt-2 text-[10px] text-cyan-300 bg-baseDark/80 p-1.5 rounded border border-cardBorder truncate font-mono">${n1.etiqueta ? n1.etiqueta.split(" ")[0] : "🛡️"} ${n1.mercado || 'Mercado Base'}</div>`
@@ -3497,6 +3514,34 @@
         // =========================================================================
         // FILTROS RÁPIDOS, CONSTRUCTOR INTELIGENTE, ESCALERA, COMPARADOR Y BRIEFING
         // =========================================================================
+        function obtenerTodosPartidosJornadaUI() {
+            const dest = Array.isArray(window.globalDestacadosMemoria) ? window.globalDestacadosMemoria : [];
+            const fechaAct = (window.globalCarteleraMeta && window.globalCarteleraMeta.fActivaDest)
+                || (dest[0] && (dest[0].fecha_local_partido || String(dest[0].fecha || '').slice(0, 10)))
+                || '';
+            const mapa = new Map();
+            dest.forEach(d => {
+                if (d && d.id_partido) mapa.set(String(d.id_partido), d);
+            });
+            const todosObj = (typeof globalTodosPartidos === 'object' && globalTodosPartidos) ? globalTodosPartidos : {};
+            Object.values(todosObj).forEach(arr => {
+                if (!Array.isArray(arr)) return;
+                arr.forEach(m => {
+                    if (!m || !m.id_partido) return;
+                    const fM = m.fecha_local_partido || String(m.fecha || '').slice(0, 10);
+                    if (fechaAct && fM && fM !== fechaAct) return;
+                    const k = String(m.id_partido);
+                    if (!mapa.has(k)) {
+                        mapa.set(k, m);
+                    } else {
+                        const prev = mapa.get(k);
+                        if (!prev.filtros_rapidos && m.filtros_rapidos) prev.filtros_rapidos = m.filtros_rapidos;
+                    }
+                });
+            });
+            return Array.from(mapa.values());
+        }
+
         let _filtroMercadoActivo = 'todos';
         function filtrarCarruselMercado(filtro) {
             _filtroMercadoActivo = filtro || 'todos';
@@ -3506,27 +3551,49 @@
                     ? 'btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-black border border-accentGreen bg-emerald-950 text-accentGreen whitespace-nowrap cursor-pointer'
                     : 'btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer';
             });
-            const base = Array.isArray(window.globalDestacadosMemoria) ? [...window.globalDestacadosMemoria] : [];
+            const todosDia = obtenerTodosPartidosJornadaUI();
+            const base = todosDia.length ? todosDia : (Array.isArray(window.globalDestacadosMemoria) ? [...window.globalDestacadosMemoria] : []);
             const fr = (d, k) => Number((d.filtros_rapidos || {})[k] || 0);
-            if (_filtroMercadoActivo === 'over25') base.sort((a, b) => fr(b, 'over_2_5') - fr(a, 'over_2_5'));
-            else if (_filtroMercadoActivo === 'btts') base.sort((a, b) => fr(b, 'btts') - fr(a, 'btts'));
-            else if (_filtroMercadoActivo === 'corners') base.sort((a, b) => fr(b, 'avg_corners') - fr(a, 'avg_corners'));
-            else if (_filtroMercadoActivo === 'cards') base.sort((a, b) => fr(b, 'avg_cards') - fr(a, 'avg_cards'));
-            else if (_filtroMercadoActivo === 'favorito') base.sort((a, b) => fr(b, 'favorito_pct') - fr(a, 'favorito_pct'));
-            renderizarCarrusel(base);
+            let filtrados = [...base];
+            if (_filtroMercadoActivo === 'over25') {
+                const f = filtrados.filter(d => fr(d, 'over_2_5') >= 50);
+                filtrados = (f.length ? f : filtrados.filter(d => fr(d, 'over_2_5') > 0)).sort((a, b) => fr(b, 'over_2_5') - fr(a, 'over_2_5'));
+            } else if (_filtroMercadoActivo === 'btts') {
+                const f = filtrados.filter(d => fr(d, 'btts') >= 50);
+                filtrados = (f.length ? f : filtrados.filter(d => fr(d, 'btts') > 0)).sort((a, b) => fr(b, 'btts') - fr(a, 'btts'));
+            } else if (_filtroMercadoActivo === 'corners') {
+                const f = filtrados.filter(d => fr(d, 'avg_corners') >= 8.5);
+                filtrados = (f.length ? f : filtrados.filter(d => fr(d, 'avg_corners') > 0)).sort((a, b) => fr(b, 'avg_corners') - fr(a, 'avg_corners'));
+            } else if (_filtroMercadoActivo === 'cards') {
+                const f = filtrados.filter(d => fr(d, 'avg_cards') >= 3.5);
+                filtrados = (f.length ? f : filtrados.filter(d => fr(d, 'avg_cards') > 0)).sort((a, b) => fr(b, 'avg_cards') - fr(a, 'avg_cards'));
+            } else if (_filtroMercadoActivo === 'favorito') {
+                const f = filtrados.filter(d => fr(d, 'favorito_pct') >= 55);
+                filtrados = (f.length ? f : filtrados.filter(d => fr(d, 'favorito_pct') > 0)).sort((a, b) => fr(b, 'favorito_pct') - fr(a, 'favorito_pct'));
+            }
+            const cntEl = document.getElementById('destacados-count');
+            if (cntEl) cntEl.innerText = _filtroMercadoActivo === 'todos' ? `(${filtrados.length})` : `(${filtrados.length} filtrados)`;
+            renderizarCarrusel(filtrados);
         }
 
         function poblarSelectoresJornada() {
-            const lista = Array.isArray(window.globalDestacadosMemoria) ? window.globalDestacadosMemoria : [];
+            const lista = obtenerTodosPartidosJornadaUI();
             const opts = lista.map(d => `<option value="${esc(d.id_partido)}">${esc(d.partido)} (${esc(d.liga)})</option>`).join('');
             const sm = document.getElementById('smart-match-select');
-            if (sm && lista.length) sm.innerHTML = `<option value="">Selecciona un partido del día...</option>${opts}`;
+            if (sm && lista.length) {
+                const prevSm = sm.value;
+                sm.innerHTML = `<option value="">Selecciona un partido del día (${lista.length} disponibles)...</option>${opts}`;
+                if (prevSm && lista.some(x => String(x.id_partido) === String(prevSm))) sm.value = prevSm;
+            }
             const sa = document.getElementById('cmp-select-a');
             const sb = document.getElementById('cmp-select-b');
             if (sa && sb && lista.length >= 2) {
+                const prevA = sa.value;
+                const prevB = sb.value;
                 sa.innerHTML = opts;
                 sb.innerHTML = opts;
-                sb.selectedIndex = 1;
+                sa.value = (prevA && lista.some(x => String(x.id_partido) === String(prevA))) ? prevA : String(lista[0].id_partido);
+                sb.value = (prevB && prevB !== sa.value && lista.some(x => String(x.id_partido) === String(prevB))) ? prevB : String(lista[1].id_partido);
             }
         }
 
@@ -3613,7 +3680,42 @@
                 document.getElementById('smart-prob-total').innerText = `${data.probabilidad_conjunta_pct}%`;
                 document.getElementById('smart-cuota-total').innerText = `@${data.cuota_justa_combinada}`;
                 document.getElementById('smart-riesgo-total').innerText = data.nivel_riesgo;
+                window._ultimaCuotaSmart = Number(data.cuota_justa_combinada || 1);
+                actualizarRetornoSmart();
             }
+        }
+
+        function actualizarRetornoSmart() {
+            const stake = Math.max(1, Number(document.getElementById('smart-stake-input')?.value || 20));
+            const cuota = Number(window._ultimaCuotaSmart || 0);
+            const retEl = document.getElementById('smart-retorno-total');
+            if (retEl) retEl.innerText = cuota > 0 ? `S/ ${(stake * cuota).toFixed(2)}` : 'S/ --';
+        }
+
+        async function sugerirCombinadaSeguraSmart() {
+            const lista = obtenerTodosPartidosJornadaUI();
+            if (lista.length < 2) {
+                mostrarToast('Espera a que cargue la jornada para sugerir picks.');
+                return;
+            }
+            const ordenados = [...lista].sort((a, b) => {
+                const pa = Number((a.pronostico_principal || {}).confidence_pct || (a.filtros_rapidos || {}).favorito_pct || 55);
+                const pb = Number((b.pronostico_principal || {}).confidence_pct || (b.filtros_rapidos || {}).favorito_pct || 55);
+                return pb - pa;
+            }).slice(0, 3);
+            _smartParlaySelections = ordenados.map(m => {
+                const p1x2 = (m.probabilidades && m.probabilidades['1X2']) || {};
+                const p1 = Number(p1x2['1'] || 0);
+                const p2 = Number(p1x2['2'] || 0);
+                const px = Number(p1x2['X'] || 25);
+                const fr = m.filtros_rapidos || {};
+                let mercado = 'OVER_1_5';
+                if (p1 + px >= 75 && p1 >= p2) mercado = '1X';
+                else if (p2 + px >= 75 && p2 > p1) mercado = 'X2';
+                else if (Number(fr.over_2_5 || 0) >= 58) mercado = 'OVER_1_5';
+                return { id_partido: String(m.id_partido), mercado };
+            });
+            await evaluarSmartParlayBuilder();
         }
 
         async function aplicarReemplazoSmart() {
@@ -3668,14 +3770,45 @@
                 if (out) out.innerHTML = `<span class="text-rose-400">${esc(d.error)}</span>`;
                 return;
             }
-            const cardCmp = (p) => `
-                <div class="bg-baseDark border ${d.mas_estable === p.id_partido ? 'border-accentGreen' : 'border-cardBorder'} rounded-xl p-3 space-y-1">
-                    <div class="font-black text-white">${esc(p.partido)} ${d.mas_estable === p.id_partido ? '🏆' : ''}</div>
-                    <div class="text-[11px] text-accentGreen font-bold">${esc(p.pick_principal)} (${p.confianza_pct}%)</div>
-                    <div class="text-[11px] text-slate-300 font-mono">xG Total: ${p.xg_total} • Córners: ${p.avg_corners ?? 'No estimable'} • Tarjetas: ${p.avg_cards ?? 'No estimable'}</div>
-                    <div class="text-[11px] text-slate-400 font-mono">Riesgo Empate: ${p.riesgo_empate_pct}% • Muestra mín: ${p.muestra_minima} • Estabilidad: ${p.indice_estabilidad}</div>
+            const a = d.partido_a;
+            const b = d.partido_b;
+            const winA = d.mas_estable === a.id_partido;
+            const filaCmp = (label, valA, valB, numA, numB, menorMejor = false) => {
+                const aGana = numA !== null && numB !== null && (menorMejor ? numA < numB : numA > numB);
+                const bGana = numA !== null && numB !== null && (menorMejor ? numB < numA : numB > numA);
+                return `
+                    <tr class="border-t border-cardBorder/60">
+                        <td class="py-1.5 px-2 text-slate-400 font-semibold">${esc(label)}</td>
+                        <td class="py-1.5 px-2 font-mono ${aGana ? 'text-accentGreen font-black' : 'text-slate-200'}">${esc(String(valA))} ${aGana ? '<span class="text-[9px] bg-emerald-950 text-accentGreen px-1 rounded ml-1">✓ Mejor</span>' : ''}</td>
+                        <td class="py-1.5 px-2 font-mono ${bGana ? 'text-accentGreen font-black' : 'text-slate-200'}">${esc(String(valB))} ${bGana ? '<span class="text-[9px] bg-emerald-950 text-accentGreen px-1 rounded ml-1">✓ Mejor</span>' : ''}</td>
+                    </tr>`;
+            };
+            const tablaHtml = `
+                <div class="overflow-x-auto rounded-xl border border-cardBorder bg-baseDark">
+                    <table class="w-full text-left text-[11px]">
+                        <thead class="bg-cardDark text-slate-300">
+                            <tr>
+                                <th class="py-2 px-2">Métrica Clave</th>
+                                <th class="py-2 px-2 ${winA ? 'text-accentGreen' : 'text-white'}">${esc(a.partido)} ${winA ? '🏆 Más estable' : ''}</th>
+                                <th class="py-2 px-2 ${!winA ? 'text-accentGreen' : 'text-white'}">${esc(b.partido)} ${!winA ? '🏆 Más estable' : ''}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${filaCmp('Pick recomendado', `${a.pick_principal} (${a.confianza_pct}%)`, `${b.pick_principal} (${b.confianza_pct}%)`, Number(a.confianza_pct || 0), Number(b.confianza_pct || 0))}
+                            ${filaCmp('Goles esperados (xG)', `${a.xg_total} goles`, `${b.xg_total} goles`, Number(a.xg_total || 0), Number(b.xg_total || 0))}
+                            ${filaCmp('Probabilidad +2.5 goles', `${a.over_2_5 ?? 'No estimable'}%`, `${b.over_2_5 ?? 'No estimable'}%`, a.over_2_5 != null ? Number(a.over_2_5) : null, b.over_2_5 != null ? Number(b.over_2_5) : null)}
+                            ${filaCmp('Córners estimados', a.avg_corners ?? 'No estimable', b.avg_corners ?? 'No estimable', a.avg_corners != null ? Number(a.avg_corners) : null, b.avg_corners != null ? Number(b.avg_corners) : null)}
+                            ${filaCmp('Tarjetas estimadas', a.avg_cards ?? 'No estimable', b.avg_cards ?? 'No estimable', a.avg_cards != null ? Number(a.avg_cards) : null, b.avg_cards != null ? Number(b.avg_cards) : null)}
+                            ${filaCmp('Riesgo de empate (menor es mejor)', `${a.riesgo_empate_pct}%`, `${b.riesgo_empate_pct}%`, Number(a.riesgo_empate_pct || 0), Number(b.riesgo_empate_pct || 0), true)}
+                            ${filaCmp('Muestra verificada (partidos)', `${a.muestra_minima} PJ`, `${b.muestra_minima} PJ`, Number(a.muestra_minima || 0), Number(b.muestra_minima || 0))}
+                            ${filaCmp('Índice de estabilidad', a.indice_estabilidad, b.indice_estabilidad, Number(a.indice_estabilidad || 0), Number(b.indice_estabilidad || 0))}
+                        </tbody>
+                    </table>
+                </div>
+                <div class="bg-cyan-950/40 border border-cyan-500/40 rounded-xl px-3 py-2 text-xs text-cyan-200 font-semibold">
+                    💡 Veredicto claro: ${esc(d.veredicto)}
                 </div>`;
-            if (out) out.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${cardCmp(d.partido_a)}${cardCmp(d.partido_b)}</div><p class="mt-2 text-cyan-300 font-semibold">${esc(d.veredicto)}</p>`;
+            if (out) out.innerHTML = tablaHtml;
         }
 
         let _briefingAudioObj = null;
