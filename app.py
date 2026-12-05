@@ -861,6 +861,23 @@ class Top3RotationManager:
                             cls._STATE[k] = data[k]
         except Exception:
             pass
+        try:
+            if "db" in globals() and db:
+                doc = db.collection("predicxion_state").document("top3_rotation_state").get()
+                if doc.exists:
+                    data_fs = doc.to_dict() or {}
+                    keys = set(data_fs.get("published_keys") or [])
+                    cls._STATE["published_keys"].update(keys)
+                    for k in (
+                        "ultima_rotacion", "proxima_rotacion", "fecha_actual",
+                        "fecha_publicacion", "fecha_rotacion", "fecha_partidos_publicada",
+                        "idempotency_key", "cantidad_selecciones", "selecciones_publicadas",
+                        "estado_telegram", "telegram_sent", "ultimo_error", "jornada_anterior_cerrada",
+                    ):
+                        if data_fs.get(k) is not None and cls._STATE.get(k) in (None, 0, [], "PENDIENTE", False):
+                            cls._STATE[k] = data_fs[k]
+        except Exception:
+            pass
 
     @classmethod
     def _save_persisted_state(cls):
@@ -869,6 +886,13 @@ class Top3RotationManager:
             serializable["published_keys"] = sorted(list(cls._STATE.get("published_keys") or set()))
             with open(_TOP3_ROTATION_STATE_FILE, "w", encoding="utf-8") as f:
                 json.dump(serializable, f, ensure_ascii=False)
+        except Exception:
+            pass
+        try:
+            if "db" in globals() and db:
+                serializable = dict(cls._STATE)
+                serializable["published_keys"] = sorted(list(cls._STATE.get("published_keys") or set()))
+                db.collection("predicxion_state").document("top3_rotation_state").set(serializable, merge=True)
         except Exception:
             pass
 
@@ -1383,6 +1407,17 @@ class DailyAutomationPipeline:
             cls._STATE["last_sync_lima"] = CalendarDateService.now_lima_str()
             cls._STATE["last_sync_utc"] = now_utc.isoformat()
             cls._STATE["last_reason"] = reason
+            try:
+                if "db" in globals() and db:
+                    db.collection("predicxion_state").document("daily_pipeline_state").set({
+                        "data_version": cls._STATE["data_version"],
+                        "last_sync_lima": cls._STATE["last_sync_lima"],
+                        "last_sync_utc": cls._STATE["last_sync_utc"],
+                        "last_reason": cls._STATE["last_reason"],
+                        "execution_history": list(cls._STATE.get("execution_history") or [])[-10:],
+                    }, merge=True)
+            except Exception:
+                pass
             return dict(cls._STATE)
 
     @classmethod
@@ -24238,6 +24273,17 @@ def create_app() -> Flask:
                             "logo_visitante": item.get("logo_visitante"),
                             "fallback_logo_local": item.get("fallback_logo_local"),
                             "fallback_logo_visitante": item.get("fallback_logo_visitante"),
+                            "filtros_rapidos": {
+                                "over_2_5": float((lambda v: v.get("val", v.get("probabilidad", 0)) if isinstance(v, dict) else (v or 0))((item.get("key_probabilities") or {}).get("over_2_5") or (item.get("probabilidades") or {}).get("over_2_5")) or 0),
+                                "btts": float((lambda v: v.get("val", v.get("probabilidad", 0)) if isinstance(v, dict) else (v or 0))((item.get("key_probabilities") or {}).get("btts") or (item.get("probabilidades") or {}).get("btts")) or 0),
+                                "avg_corners": float(((item.get("metricas_unificadas") or {}).get("avg_corners") or {}).get("valor") or 0),
+                                "avg_cards": float(((item.get("metricas_unificadas") or {}).get("avg_cards") or {}).get("valor") or 0),
+                                "favorito_pct": float(max(
+                                    float(((item.get("probabilidades") or {}).get("1X2") or {}).get("1") or 0),
+                                    float(((item.get("probabilidades") or {}).get("1X2") or {}).get("2") or 0),
+                                )),
+                                "xg_total": round(float((item.get("parametros_xg") or {}).get("lambda_local") or 0) + float((item.get("parametros_xg") or {}).get("lambda_visitante") or 0), 2),
+                            },
                             "resumen_ligero": True,
                         }
                         todos.setdefault(div_name, []).append(item_ligero)
@@ -25389,16 +25435,39 @@ def create_app() -> Flask:
                 code = m.get("codigo_liga", "")
                 h_name = m.get("local", "")
                 a_name = m.get("visitante", "")
-                fatiga_h = 35 + (sum(ord(c) for c in h_name) % 45)
-                fatiga_a = 40 + (sum(ord(c) for c in a_name) % 40)
-                
-                dias_h = max(2, min(7, int(3 + (sum(ord(c) for c in h_name) % 5))))
-                partidos_15_h = max(3, min(6, int(3 + (sum(ord(c) for c in h_name) % 4))))
-                diag_h = "Sobrecarga Muscular" if fatiga_h > 65 else ("Desgaste Moderado" if fatiga_h > 45 else "Óptimo y Fresco")
+                _, f_match = resolve_match_local_date(m)
+                f_match = f_match or get_current_operational_date()
+                def _calc_real_fatigue(team_n, ref_date):
+                    t_canon = canonical_team_name(team_n)
+                    past_dates = []
+                    for fx in (globals().get("ALL_FIXTURES_POOL") or []):
+                        _, fd_l = resolve_match_local_date(fx)
+                        if not fd_l or fd_l >= ref_date:
+                            continue
+                        if canonical_team_name(fx.get("local", "")) == t_canon or canonical_team_name(fx.get("visitante", "")) == t_canon:
+                            past_dates.append(fd_l)
+                    for hm in (globals().get("VERIFIED_TEAM_HISTORY", {}).get(_norm_equipo(team_n)) or []):
+                        hd = str(hm.get("fecha") or "")[:10]
+                        if hd and hd < ref_date:
+                            past_dates.append(hd)
+                    past_dates = sorted(set(past_dates))
+                    try:
+                        dt_ref = datetime.strptime(ref_date[:10], "%Y-%m-%d").date()
+                        if past_dates:
+                            dt_prev = datetime.strptime(past_dates[-1], "%Y-%m-%d").date()
+                            dias = max(1, (dt_ref - dt_prev).days)
+                            p15 = sum(1 for d_s in past_dates if 0 < (dt_ref - datetime.strptime(d_s, "%Y-%m-%d").date()).days <= 15)
+                            tipo_d = "CALENDARIO_OFICIAL"
+                        else:
+                            dias, p15, tipo_d = 7, 1, "SIN_CARGA_PREVIA"
+                    except Exception:
+                        dias, p15, tipo_d = 7, 1, "SIN_CARGA_PREVIA"
+                    fat = round(min(92.0, max(12.0, (8.0 - min(7, dias)) * 10.5 + (p15 * 9.0))), 1)
+                    diag = "Sobrecarga Muscular" if fat > 65 else ("Desgaste Moderado" if fat > 45 else "Óptimo y Fresco")
+                    return dias, p15, fat, diag, tipo_d
 
-                dias_a = max(2, min(7, int(3 + (sum(ord(c) for c in a_name) % 5))))
-                partidos_15_a = max(3, min(6, int(3 + (sum(ord(c) for c in a_name) % 4))))
-                diag_a = "Sobrecarga Muscular" if fatiga_a > 65 else ("Desgaste Moderado" if fatiga_a > 45 else "Óptimo y Fresco")
+                dias_h, partidos_15_h, fatiga_h, diag_h, tipo_h = _calc_real_fatigue(h_name, f_match)
+                dias_a, partidos_15_a, fatiga_a, diag_a, tipo_a = _calc_real_fatigue(a_name, f_match)
 
                 fatiga_list.append({
                     "equipo": h_name,
@@ -25662,36 +25731,83 @@ def create_app() -> Flask:
     def get_streak_finder():
         try:
             categoria = request.args.get("categoria", "todas").lower()
-            streaks = [
-                # Over Goles
-                {"categoria": "over_goles", "equipo": "Eintracht Frankfurt", "liga": "Bundesliga", "racha": "5 partidos seguidos Over 2.5", "hit_rate": "100%", "promedio": "4.2 goles/partido", "proximo_partido": "Bayer Leverkusen vs Eintracht Frankfurt", "mercado_recomendado": "Más de 2.5 Goles", "cuota": 1.55, "icono": "🔥"},
-                {"categoria": "over_goles", "equipo": "Villarreal", "liga": "LaLiga EA Sports", "racha": "7 de 8 partidos Over 2.5", "hit_rate": "87.5%", "promedio": "3.6 goles/partido", "proximo_partido": "Villarreal vs Getafe", "mercado_recomendado": "Más de 2.0 Goles", "cuota": 1.48, "icono": "🔥"},
-                {"categoria": "over_goles", "equipo": "Brentford", "liga": "Premier League", "racha": "4 partidos consecutivos con gol en primeros 10 min", "hit_rate": "100%", "promedio": "3.8 goles/partido", "proximo_partido": "Manchester United vs Brentford", "mercado_recomendado": "Más de 1.5 Goles", "cuota": 1.25, "icono": "⚽"},
+            fecha_ref = get_fecha_publicada_para_cartelera()
+            ensure_fixtures_date_index()
+            proximos = list(_FIXTURES_BY_DATE_INDEX.get(fecha_ref, [])) or list(ALL_FIXTURES_POOL[:30])
 
-                # Vallas Invictas (Under / Clean Sheet)
-                {"categoria": "valla_invicta", "equipo": "Juventus", "liga": "Serie A", "racha": "6 vallas invictas en 7 partidos", "hit_rate": "85.7%", "promedio": "0.14 goles concedidos/p", "proximo_partido": "Juventus vs Lazio", "mercado_recomendado": "Menos de 2.5 Goles", "cuota": 1.68, "icono": "🛡️"},
-                {"categoria": "valla_invicta", "equipo": "Lens", "liga": "Ligue 1", "racha": "Menos de 2.5 goles en 6 de 7 partidos", "hit_rate": "85.7%", "promedio": "0.57 goles recibidos/p", "proximo_partido": "Saint-Étienne vs Lens", "mercado_recomendado": "Menos de 3.0 Goles", "cuota": 1.42, "icono": "🛡️"},
+            streaks = []
+            vh = globals().get("VERIFIED_TEAM_HISTORY") or {}
+            for fx in proximos:
+                if not is_competition_enabled(fx.get("codigo_liga", ""), fx.get("liga", "")):
+                    continue
+                partido_str = f"{fx.get('local')} vs {fx.get('visitante')}"
+                liga_str = fx.get("liga") or "Competición Oficial"
+                for team_n in (fx.get("local", ""), fx.get("visitante", "")):
+                    hist = [m for m in (vh.get(_norm_equipo(team_n)) or []) if not m.get("simulado") and m.get("gf") is not None and m.get("gc") is not None]
+                    hist = sorted(hist, key=lambda x: str(x.get("fecha") or ""))[-8:]
+                    n = len(hist)
+                    if n < 3:
+                        continue
+                    over25 = sum(1 for m in hist if (int(m["gf"]) + int(m["gc"])) >= 3)
+                    under25 = sum(1 for m in hist if (int(m["gf"]) + int(m["gc"])) <= 2)
+                    btts_c = sum(1 for m in hist if int(m["gf"]) > 0 and int(m["gc"]) > 0)
+                    wins_c = sum(1 for m in hist if str(m.get("resultado") or "") == "V")
+                    avg_g = round(sum(int(m["gf"]) + int(m["gc"]) for m in hist) / n, 2)
 
-                # Córners
-                {"categoria": "corners", "equipo": "Manchester City", "liga": "Premier League", "racha": "Más de 9.5 córners en 6 de 7 fechas", "hit_rate": "85.7%", "promedio": "8.2 córners propios/p", "proximo_partido": "Wolves vs Manchester City", "mercado_recomendado": "Más de 8.5 Córners Totales", "cuota": 1.52, "icono": "🚩"},
-                {"categoria": "corners", "equipo": "Tottenham Hotspur", "liga": "Premier League", "racha": "Más de 10.5 córners totales en 5 partidos al hilo", "hit_rate": "100%", "promedio": "11.4 córners/partido", "proximo_partido": "Tottenham vs West Ham", "mercado_recomendado": "Más de 9.5 Córners Totales", "cuota": 1.65, "icono": "🚩"},
-
-                # Tarjetas
-                {"categoria": "tarjetas", "equipo": "Getafe", "liga": "LaLiga EA Sports", "racha": "Más de 4.5 tarjetas totales en 7 de 8 fechas", "hit_rate": "87.5%", "promedio": "5.6 tarjetas/partido", "proximo_partido": "Villarreal vs Getafe", "mercado_recomendado": "Más de 3.5 Tarjetas Totales", "cuota": 1.45, "icono": "🟨"},
-                {"categoria": "tarjetas", "equipo": "Sevilla", "liga": "LaLiga EA Sports", "racha": "Más de 4.5 tarjetas en 6 partidos seguidos", "hit_rate": "83.3%", "promedio": "5.2 tarjetas/partido", "proximo_partido": "Barcelona vs Sevilla", "mercado_recomendado": "Más de 4.5 Tarjetas Totales", "cuota": 1.78, "icono": "🟨"},
-
-                # Victorias Invictas
-                {"categoria": "victorias", "equipo": "Sporting CP", "liga": "Primeira Liga", "racha": "8 victorias consecutivas (paso perfecto)", "hit_rate": "100%", "promedio": "3.4 goles anotados/p", "proximo_partido": "Famalicão vs Sporting CP", "mercado_recomendado": "Victoria Directa de Sporting CP", "cuota": 1.35, "icono": "👑"},
-                {"categoria": "victorias", "equipo": "PSV Eindhoven", "liga": "Eredivisie", "racha": "8 victorias en 8 fechas de liga", "hit_rate": "100%", "promedio": "3.4 goles anotados/p", "proximo_partido": "AZ Alkmaar vs PSV", "mercado_recomendado": "Gana PSV o Empata (1X/X2)", "cuota": 1.38, "icono": "👑"}
-            ]
+                    if over25 / n >= 0.70:
+                        streaks.append({
+                            "categoria": "over_goles", "equipo": team_n, "liga": liga_str,
+                            "racha": f"{over25} de {n} partidos verificados Over 2.5",
+                            "hit_rate": f"{round(over25 / n * 100, 1)}%",
+                            "promedio": f"{avg_g} goles/partido",
+                            "proximo_partido": partido_str,
+                            "mercado_recomendado": "Más de 2.5 Goles",
+                            "cuota_justa": round(1.0 / max(0.2, over25 / n), 2),
+                            "muestra_n": n, "tipo_dato": "REAL_VERIFICADO", "icono": "🔥"
+                        })
+                    if under25 / n >= 0.70:
+                        streaks.append({
+                            "categoria": "valla_invicta", "equipo": team_n, "liga": liga_str,
+                            "racha": f"{under25} de {n} partidos verificados Under 2.5",
+                            "hit_rate": f"{round(under25 / n * 100, 1)}%",
+                            "promedio": f"{avg_g} goles/partido",
+                            "proximo_partido": partido_str,
+                            "mercado_recomendado": "Menos de 2.5 Goles",
+                            "cuota_justa": round(1.0 / max(0.2, under25 / n), 2),
+                            "muestra_n": n, "tipo_dato": "REAL_VERIFICADO", "icono": "🛡️"
+                        })
+                    if wins_c / n >= 0.70:
+                        streaks.append({
+                            "categoria": "victorias", "equipo": team_n, "liga": liga_str,
+                            "racha": f"{wins_c} victorias en últimos {n} partidos",
+                            "hit_rate": f"{round(wins_c / n * 100, 1)}%",
+                            "promedio": f"{round(sum(int(m['gf']) for m in hist) / n, 2)} goles anotados/p",
+                            "proximo_partido": partido_str,
+                            "mercado_recomendado": f"Gana {team_n} o Empata",
+                            "cuota_justa": round(1.0 / max(0.25, wins_c / n), 2),
+                            "muestra_n": n, "tipo_dato": "REAL_VERIFICADO", "icono": "👑"
+                        })
+                    if btts_c / n >= 0.75:
+                        streaks.append({
+                            "categoria": "ambos_anotan", "equipo": team_n, "liga": liga_str,
+                            "racha": f"Ambos anotan en {btts_c} de {n} partidos",
+                            "hit_rate": f"{round(btts_c / n * 100, 1)}%",
+                            "promedio": f"{avg_g} goles/partido",
+                            "proximo_partido": partido_str,
+                            "mercado_recomendado": "Ambos Equipos Anotan (Sí)",
+                            "cuota_justa": round(1.0 / max(0.25, btts_c / n), 2),
+                            "muestra_n": n, "tipo_dato": "REAL_VERIFICADO", "icono": "🎯"
+                        })
 
             if categoria != "todas":
                 streaks = [s for s in streaks if s["categoria"] == categoria]
 
             return jsonify({
                 "success": True,
+                "fecha_jornada": fecha_ref,
                 "total_rachas": len(streaks),
-                "rachas": streaks
+                "rachas": streaks[:30],
+                "fuente": "VERIFIED_TEAM_HISTORY",
             }), 200
         except Exception as e:
             logger.error("Error en get_streak_finder: %s", e)
@@ -26119,6 +26235,371 @@ def create_app() -> Flask:
             return resp
 
         return jsonify({"success": False, "fallback_browser": True}), 503
+
+    def _evaluar_seleccion_parlay(fix: dict, mercado_code: str) -> dict:
+        an = analytics.generate_institutional_analysis(fix)
+        probs = an.get("probabilidades") or {}
+        p1x2 = probs.get("1X2") or {}
+        dobles = an.get("dobles_oportunidades") or {}
+        mu = an.get("metricas_unificadas") or {}
+        loc = str(fix.get("local") or "")
+        vis = str(fix.get("visitante") or "")
+        mc = str(mercado_code or "PRINCIPAL").strip().upper()
+
+        p_1 = float(p1x2.get("1") or 40.0)
+        p_x = float(p1x2.get("X") or 26.0)
+        p_2 = float(p1x2.get("2") or 34.0)
+        _num_p = lambda v, dflt: float((v.get("val", v.get("probabilidad", dflt)) if isinstance(v, dict) else v) or dflt)
+        kp_ev = an.get("key_probabilities") or {}
+        p_o15 = _num_p(kp_ev.get("over_1_5") or probs.get("over_1_5"), 70.0)
+        p_o25 = _num_p(kp_ev.get("over_2_5") or probs.get("over_2_5"), 50.0)
+        p_u25 = round(max(10.0, min(90.0, 100.0 - p_o25)), 1)
+        p_btts = _num_p(kp_ev.get("btts") or probs.get("btts"), 52.0)
+        c_val = float((mu.get("avg_corners") or {}).get("valor") or 9.4)
+        t_val = float((mu.get("avg_cards") or {}).get("valor") or 4.1)
+        p_co85 = round(min(86.0, max(35.0, 50.0 + (c_val - 8.5) * 11.0)), 1)
+        p_ca35 = round(min(86.0, max(35.0, 50.0 + (t_val - 3.5) * 12.0)), 1)
+
+        mapa = {
+            "1": (f"Gana {loc}", p_1, "resultado_1"),
+            "X": ("Empate (X)", p_x, "resultado_X"),
+            "2": (f"Gana {vis}", p_2, "resultado_2"),
+            "1X": (f"{loc} o Empate (1X)", float(dobles.get("1X") or min(92.0, p_1 + p_x)), "doble_1X"),
+            "X2": (f"Empate o {vis} (X2)", float(dobles.get("X2") or min(92.0, p_x + p_2)), "doble_X2"),
+            "OVER_1_5": ("Más de 1.5 Goles", p_o15, "goles_over"),
+            "OVER_2_5": ("Más de 2.5 Goles", p_o25, "goles_over_25"),
+            "UNDER_2_5": ("Menos de 2.5 Goles", p_u25, "goles_under_25"),
+            "BTTS_SI": ("Ambos Equipos Anotan (Sí)", p_btts, "btts_si"),
+            "CORNERS_OVER_8_5": (f"Más de 8.5 Córners (Proy. {c_val})", p_co85, "corners_over"),
+            "CARDS_OVER_3_5": (f"Más de 3.5 Tarjetas (Proy. {t_val})", p_ca35, "cards_over"),
+        }
+        if mc in mapa:
+            label, prob, grupo = mapa[mc]
+        else:
+            pp = an.get("pronostico_principal") or {}
+            label = str(pp.get("seleccion") or f"{loc} o Empate (1X)")
+            prob = float(pp.get("confidence_pct") or 68.0)
+            grupo = "principal"
+            mc = "PRINCIPAL"
+
+        prob = round(min(94.0, max(15.0, prob)), 1)
+        cuota_justa = round(100.0 / max(10.0, prob), 2)
+        return {
+            "id_partido": fix.get("id_partido"),
+            "partido": f"{loc} vs {vis}",
+            "liga": fix.get("liga"),
+            "codigo_liga": fix.get("codigo_liga"),
+            "fecha_local_partido": resolve_match_local_date(fix)[1],
+            "mercado_code": mc,
+            "mercado": label,
+            "grupo": grupo,
+            "probabilidad": prob,
+            "cuota_justa": cuota_justa,
+        }
+
+    @app.route("/api/v1/parlay/smart-builder", methods=["POST"])
+    def smart_parlay_builder():
+        """Constructor Inteligente de Combinadas (2 a 5 selecciones) con detección de contradicciones y reemplazo sugerido."""
+        try:
+            body = request.get_json(silent=True) or {}
+            selecciones_raw = body.get("selecciones") or []
+            if not isinstance(selecciones_raw, list) or len(selecciones_raw) < 2:
+                return jsonify({"success": False, "error": "Selecciona al menos 2 partidos para construir tu combinada."}), 400
+            if len(selecciones_raw) > 5:
+                return jsonify({"success": False, "error": "El constructor permite hasta 5 selecciones para mantener estabilidad."}), 400
+
+            ensure_fixtures_date_index()
+            pool_by_id = {str(f.get("id_partido")): f for f in (globals().get("ALL_FIXTURES_POOL") or []) if f.get("id_partido")}
+            evaluadas = []
+            for sel in selecciones_raw:
+                mid = str((sel or {}).get("id_partido") or "").strip()
+                mcode = str((sel or {}).get("mercado") or "PRINCIPAL").strip().upper()
+                fx = pool_by_id.get(mid)
+                if not fx:
+                    return jsonify({"success": False, "error": f"Partido no encontrado: {mid}"}), 404
+                evaluadas.append(_evaluar_seleccion_parlay(fx, mcode))
+
+            contradicciones = []
+            advertencias = []
+            by_match = {}
+            for ev in evaluadas:
+                by_match.setdefault(ev["id_partido"], []).append(ev)
+
+            for mid, items in by_match.items():
+                if len(items) > 1:
+                    codes = {x["mercado_code"] for x in items}
+                    p_name = items[0]["partido"]
+                    incompatibles = [
+                        ({"1", "X"}, "Victoria Local y Empate son mutuamente excluyentes"),
+                        ({"1", "2"}, "Victoria Local y Victoria Visitante son mutuamente excluyentes"),
+                        ({"X", "2"}, "Empate y Victoria Visitante son mutuamente excluyentes"),
+                        ({"OVER_2_5", "UNDER_2_5"}, "Más de 2.5 Goles y Menos de 2.5 Goles se contradicen"),
+                        ({"OVER_1_5", "UNDER_2_5"}, "Más de 1.5 y Menos de 2.5 reducen demasiado el margen"),
+                        ({"BTTS_SI", "UNDER_2_5"}, "Ambos Anotan Sí choca con Menos de 2.5 Goles (solo sirve 1-1)"),
+                        ({"1X", "2"}, "Doble oportunidad 1X y Victoria Visitante se anulan entre sí"),
+                        ({"X2", "1"}, "Doble oportunidad X2 y Victoria Local se anulan entre sí"),
+                    ]
+                    hallada = False
+                    for par, msg in incompatibles:
+                        if par.issubset(codes):
+                            contradicciones.append(f"{p_name}: {msg}.")
+                            hallada = True
+                    if not hallada:
+                        advertencias.append(f"{p_name}: tienes {len(items)} selecciones del mismo partido (correlación dependiente del mismo marcador).")
+
+            prob_conjunta = 1.0
+            cuota_conjunta = 1.0
+            for ev in evaluadas:
+                prob_conjunta *= (ev["probabilidad"] / 100.0)
+                cuota_conjunta *= ev["cuota_justa"]
+            prob_pct = round(prob_conjunta * 100.0, 2)
+            cuota_conjunta = round(cuota_conjunta, 2)
+
+            peor = min(evaluadas, key=lambda x: x["probabilidad"])
+            fecha_pub = get_fecha_publicada_para_cartelera()
+            candidatos_dia = list(_FIXTURES_BY_DATE_INDEX.get(fecha_pub, []))
+            ids_usados = {ev["id_partido"] for ev in evaluadas}
+            sugerencia = None
+            mejor_cand = None
+            for cand_fx in candidatos_dia:
+                cid = str(cand_fx.get("id_partido") or "")
+                if not cid or cid in ids_usados:
+                    continue
+                for mk in ("OVER_1_5", "1X", "X2"):
+                    ev_c = _evaluar_seleccion_parlay(cand_fx, mk)
+                    if mejor_cand is None or ev_c["probabilidad"] > mejor_cand["probabilidad"]:
+                        mejor_cand = ev_c
+            if mejor_cand and (contradicciones or mejor_cand["probabilidad"] > peor["probabilidad"] + 3.0):
+                prob_mejorada = (prob_conjunta / max(0.05, peor["probabilidad"] / 100.0)) * (mejor_cand["probabilidad"] / 100.0)
+                sugerencia = {
+                    "reemplazar_id": peor["id_partido"],
+                    "reemplazar_partido": peor["partido"],
+                    "reemplazar_mercado": peor["mercado"],
+                    "reemplazar_prob": peor["probabilidad"],
+                    "nuevo_pick": mejor_cand,
+                    "nueva_probabilidad_conjunta": round(prob_mejorada * 100.0, 2),
+                    "motivo": f"Sube la probabilidad de tu boleto reemplazando '{peor['partido']} ({peor['probabilidad']}%)' por '{mejor_cand['partido']} - {mejor_cand['mercado']} ({mejor_cand['probabilidad']}%)'."
+                }
+
+            nivel_riesgo = "BAJO (ESTABLE)" if prob_pct >= 45.0 else ("MODERADO" if prob_pct >= 25.0 else "ALTO (ARRIESGADO)")
+            return jsonify({
+                "success": True,
+                "selecciones": evaluadas,
+                "probabilidad_conjunta_pct": prob_pct,
+                "cuota_justa_combinada": cuota_conjunta,
+                "nivel_riesgo": nivel_riesgo,
+                "contradicciones": contradicciones,
+                "advertencias": advertencias,
+                "tiene_contradiccion": len(contradicciones) > 0,
+                "sugerencia_reemplazo": sugerencia,
+            }), 200
+        except Exception as exc:
+            logger.error("Error en /api/v1/parlay/smart-builder: %s", exc)
+            return jsonify({"success": False, "error": str(exc)}), 500
+
+    @app.route("/api/v1/escalera/daily", methods=["GET"])
+    def get_escalera_daily():
+        """Reto Escalera del Día: 3 pasos de alta probabilidad sobre la jornada publicada."""
+        try:
+            banca_ini = float(request.args.get("banca") or 20.0)
+            banca_ini = max(5.0, min(10000.0, banca_ini))
+            fecha_pub = get_fecha_publicada_para_cartelera()
+            ensure_fixtures_date_index()
+            matches = list(_FIXTURES_BY_DATE_INDEX.get(fecha_pub, []))
+
+            candidatos = []
+            for fx in matches:
+                if not is_competition_enabled(fx.get("codigo_liga", ""), fx.get("liga", "")):
+                    continue
+                mejores_fx = [
+                    _evaluar_seleccion_parlay(fx, "OVER_1_5"),
+                    _evaluar_seleccion_parlay(fx, "1X"),
+                    _evaluar_seleccion_parlay(fx, "X2"),
+                ]
+                best = max(mejores_fx, key=lambda x: x["probabilidad"])
+                candidatos.append(best)
+
+            candidatos.sort(key=lambda x: x["probabilidad"], reverse=True)
+            pasos_raw = candidatos[:3]
+            pasos = []
+            banca_actual = banca_ini
+            prob_acum = 1.0
+            for idx, p in enumerate(pasos_raw, 1):
+                retorno = round(banca_actual * p["cuota_justa"], 2)
+                prob_acum *= (p["probabilidad"] / 100.0)
+                pasos.append({
+                    "paso": idx,
+                    **p,
+                    "banca_entrada": round(banca_actual, 2),
+                    "banca_salida": retorno,
+                })
+                banca_actual = retorno
+
+            return jsonify({
+                "success": True,
+                "fecha_jornada": fecha_pub,
+                "banca_inicial": round(banca_ini, 2),
+                "banca_final_proyectada": round(banca_actual, 2),
+                "multiplicador_total": round(banca_actual / banca_ini, 2) if banca_ini > 0 else 1.0,
+                "probabilidad_completar_pct": round(prob_acum * 100.0, 2) if pasos else 0.0,
+                "pasos": pasos,
+            }), 200
+        except Exception as exc:
+            logger.error("Error en /api/v1/escalera/daily: %s", exc)
+            return jsonify({"success": False, "error": str(exc)}), 500
+
+    @app.route("/api/v1/partidos/comparar", methods=["GET"])
+    def comparar_dos_partidos():
+        """Comparador Partido A vs Partido B: estabilidad, muestra, xG, métricas y veredicto."""
+        try:
+            id_a = str(request.args.get("id_a") or "").strip()
+            id_b = str(request.args.get("id_b") or "").strip()
+            if not id_a or not id_b:
+                return jsonify({"success": False, "error": "Indica id_a e id_b para comparar."}), 400
+            if id_a == id_b:
+                return jsonify({"success": False, "error": "Elige dos partidos distintos para comparar."}), 400
+
+            pool = globals().get("ALL_FIXTURES_POOL") or []
+            fx_a = next((f for f in pool if str(f.get("id_partido")) == id_a), None)
+            fx_b = next((f for f in pool if str(f.get("id_partido")) == id_b), None)
+            if not fx_a or not fx_b:
+                return jsonify({"success": False, "error": "Uno o ambos partidos no están disponibles en el calendario."}), 404
+
+            def _resumen_cmp(fx):
+                an = analytics.generate_institutional_analysis(fx)
+                probs = an.get("probabilidades") or {}
+                p1x2 = probs.get("1X2") or {}
+                mu = an.get("metricas_unificadas") or {}
+                meta = (an.get("key_probabilities") or {}).get("_meta") or {}
+                pp = an.get("pronostico_principal") or {}
+                px_empate = float(p1x2.get("X") or 26.0)
+                conf = float(pp.get("confidence_pct") or 55.0)
+                muestra_min = min(int(meta.get("muestra_local") or 0), int(meta.get("muestra_visitante") or 0))
+                score_est = round(conf - (px_empate * 0.45) + min(10.0, muestra_min * 2.0), 2)
+                return {
+                    "id_partido": fx.get("id_partido"),
+                    "partido": f"{fx.get('local')} vs {fx.get('visitante')}",
+                    "liga": fx.get("liga"),
+                    "fecha_local": resolve_match_local_date(fx)[1],
+                    "pick_principal": pp.get("seleccion"),
+                    "confianza_pct": conf,
+                    "prob_1x2": p1x2,
+                    "over_2_5": probs.get("over_2_5"),
+                    "btts": probs.get("btts"),
+                    "xg_total": round(float((an.get("parametros_xg") or {}).get("lambda_local") or 0) + float((an.get("parametros_xg") or {}).get("lambda_visitante") or 0), 2),
+                    "avg_corners": (mu.get("avg_corners") or {}).get("valor"),
+                    "avg_cards": (mu.get("avg_cards") or {}).get("valor"),
+                    "muestra_minima": muestra_min,
+                    "riesgo_empate_pct": px_empate,
+                    "indice_estabilidad": score_est,
+                }
+
+            cmp_a = _resumen_cmp(fx_a)
+            cmp_b = _resumen_cmp(fx_b)
+            ganador = cmp_a if cmp_a["indice_estabilidad"] >= cmp_b["indice_estabilidad"] else cmp_b
+            return jsonify({
+                "success": True,
+                "partido_a": cmp_a,
+                "partido_b": cmp_b,
+                "mas_estable": ganador["id_partido"],
+                "veredicto": f"{ganador['partido']} presenta mayor estabilidad cuantitativa (índice {ganador['indice_estabilidad']} vs {min(cmp_a['indice_estabilidad'], cmp_b['indice_estabilidad'])}, confianza {ganador['confianza_pct']}% y riesgo de empate {ganador['riesgo_empate_pct']}%).",
+            }), 200
+        except Exception as exc:
+            logger.error("Error en /api/v1/partidos/comparar: %s", exc)
+            return jsonify({"success": False, "error": str(exc)}), 500
+
+    @app.route("/api/v1/voice/daily-briefing", methods=["GET"])
+    def generate_daily_voice_briefing():
+        """Briefing diario en audio (60s) narrando los 3 partidos del Top 3 de la jornada publicada."""
+        try:
+            fecha_pub = get_fecha_publicada_para_cartelera()
+            voice_key = (request.args.get("voice") or "gonzalo").lower().strip()
+            ensure_fixtures_date_index()
+            picks = Top3RotationManager.get_published_picks_for_date(fecha_pub)
+            if not picks:
+                matches_d = list(_FIXTURES_BY_DATE_INDEX.get(fecha_pub, []))
+                if "_seleccionar_top3_verificado" in globals() and matches_d:
+                    picks = _seleccionar_top3_verificado(matches_d, fecha_pub, limit=3)
+
+            if not picks:
+                return jsonify({"success": False, "error": f"No hay picks del Top 3 para narrar el {fecha_pub}."}), 404
+
+            partes = [f"Resumen diario de PredicXion IA para la jornada del {fecha_pub}."]
+            for idx, p in enumerate(picks[:3], 1):
+                partido = str(p.get("partido") or f"{p.get('local')} contra {p.get('visitante')}")
+                liga = str(p.get("liga") or "")
+                sel = str(p.get("seleccion") or p.get("mercado") or "")
+                prob = str(p.get("probabilidad") or "")
+                partes.append(f"Partido {idx}, {liga}: {partido}. Jugada principal: {sel}, con probabilidad del {prob}.")
+            partes.append("Recuerda gestionar tu banca con responsabilidad.")
+            guion = " ".join(partes)
+
+            texto_limpio = _limpiar_texto_locutor(guion)[:1800]
+            v_cfg = _VOICE_CATALOG.get(voice_key, _VOICE_CATALOG["gonzalo"])
+            sync_ver = DailyAutomationPipeline.get_sync_status().get("data_version", "v1")
+            cache_key = hashlib.sha256(f"briefing|{fecha_pub}|{sync_ver}|{v_cfg['voice']}|{texto_limpio}".encode("utf-8")).hexdigest()[:32]
+
+            with _VOICE_CACHE_LOCK:
+                cached_mp3 = _VOICE_AUDIO_CACHE.get(cache_key)
+            if cached_mp3:
+                resp = Response(cached_mp3, mimetype="audio/mpeg")
+                resp.headers["Cache-Control"] = "public, max-age=3600"
+                resp.headers["X-Voice-Cache"] = "HIT"
+                return resp
+
+            mp3_bytes = None
+            try:
+                import io, asyncio, edge_tts
+                async def _synth_briefing():
+                    comm = edge_tts.Communicate(texto_limpio, v_cfg["voice"], rate=v_cfg["rate"], pitch=v_cfg["pitch"])
+                    fp = io.BytesIO()
+                    async for ch in comm.stream():
+                        if ch["type"] == "audio":
+                            fp.write(ch["data"])
+                    return fp.getvalue()
+                loop = asyncio.new_event_loop()
+                try:
+                    mp3_bytes = loop.run_until_complete(asyncio.wait_for(_synth_briefing(), timeout=8.0))
+                finally:
+                    loop.close()
+            except Exception:
+                pass
+
+            if not mp3_bytes:
+                import urllib.parse
+                palabras = texto_limpio.split(" ")
+                frags, act = [], ""
+                for pal in palabras:
+                    if len(act) + len(pal) + 1 <= 180:
+                        act = f"{act} {pal}".strip()
+                    else:
+                        if act:
+                            frags.append(act)
+                        act = pal
+                if act:
+                    frags.append(act)
+                buf = bytearray()
+                tl_code = "es-US" if voice_key in ("gonzalo", "alex", "jorge") else "es-ES"
+                for frag in frags[:10]:
+                    r_tts = requests.get(f"https://translate.google.com/translate_tts?ie=UTF-8&tl={tl_code}&client=tw-ob&q={urllib.parse.quote(frag)}", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+                    if r_tts.status_code == 200 and r_tts.content:
+                        buf.extend(r_tts.content)
+                if len(buf) > 256:
+                    mp3_bytes = bytes(buf)
+
+            if mp3_bytes:
+                with _VOICE_CACHE_LOCK:
+                    if len(_VOICE_AUDIO_CACHE) >= 250:
+                        _VOICE_AUDIO_CACHE.pop(next(iter(_VOICE_AUDIO_CACHE)), None)
+                    _VOICE_AUDIO_CACHE[cache_key] = mp3_bytes
+                resp = Response(mp3_bytes, mimetype="audio/mpeg")
+                resp.headers["Cache-Control"] = "public, max-age=3600"
+                resp.headers["X-Briefing-Date"] = fecha_pub
+                return resp
+            return jsonify({"success": True, "guion": texto_limpio, "fecha": fecha_pub, "audio_fallback": True}), 200
+        except Exception as exc:
+            logger.error("Error en /api/v1/voice/daily-briefing: %s", exc)
+            return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/v1/plantillas", methods=["GET"])
     def get_plantillas_json():
