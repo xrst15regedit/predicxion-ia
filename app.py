@@ -23591,37 +23591,14 @@ def create_app() -> Flask:
     _ORIGENES = [o.strip() for o in (os.getenv("ALLOWED_ORIGINS") or "https://predicxion-ia.onrender.com").split(",") if o.strip()]
     CORS(app, resources={r"/*": {"origins": _ORIGENES}})
 
-    @app.after_request
-    def _post_procesar_respuesta(resp):
-        try:
-            path = request.path
-            if resp.status_code == 200 and resp.is_json:
-                data = resp.get_json(silent=True)
-                if isinstance(data, dict):
-                    cambio = False
-                    if path in _AVISO_ILUSTRATIVO:
-                        data["aviso_legal"] = _AVISO_ILUSTRATIVO[path]
-                        cambio = True
-                    # El bloqueo de los puestos #1 a #4 para cuentas gratuitas se controla en el cliente con verificarEsVip()
-                    # para evitar mutilar los datos antes de que Firebase hidrate el token del usuario Pro/Admin
-                    if cambio:
-                        resp.set_data(json.dumps(data, ensure_ascii=False))
-                        resp.mimetype = "application/json"
-        except Exception as exc:
-            logger.debug("Post-proceso de respuesta omitido: %s", exc)
-        resp.headers["X-Content-Type-Options"] = "nosniff"
-        resp.headers["X-Frame-Options"] = "SAMEORIGIN"
-        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        return resp
-
-
     # Forzar redirección automática a HTTPS seguro (evita advertencia de sitio no seguro en navegadores)
     @app.before_request
     def enforce_https_redirect():
         if request.headers.get("X-Forwarded-Proto") == "http":
             return redirect(request.url.replace("http://", "https://", 1), code=301)
 
+    # En Flask los after_request corren en orden LIFO: add_security_headers se registra primero
+    # para ejecutarse AL FINAL (después de _post_procesar_respuesta), evitando corromper respuestas gzip.
     @app.after_request
     def add_security_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -23630,12 +23607,13 @@ def create_app() -> Flask:
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
         if request.headers.get("X-Forwarded-Proto") == "https" or request.is_secure:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        # Compresión gzip automática para payloads JSON grandes (optimización de red en Render)
+        # Compresión gzip automática para payloads JSON/texto (evitando direct_passthrough de send_file)
         try:
             accept_enc = str(request.headers.get("Accept-Encoding") or "")
             if (
                 "gzip" in accept_enc.lower()
                 and hasattr(response, "get_data")
+                and not getattr(response, "direct_passthrough", False)
                 and not response.headers.get("Content-Encoding")
                 and str(response.mimetype or "").startswith(("application/json", "text/"))
             ):
@@ -23650,6 +23628,25 @@ def create_app() -> Flask:
         except Exception:
             pass
         return response
+
+    @app.after_request
+    def _post_procesar_respuesta(resp):
+        try:
+            path = request.path
+            if (
+                path in _AVISO_ILUSTRATIVO
+                and resp.status_code == 200
+                and resp.is_json
+                and not resp.headers.get("Content-Encoding")
+            ):
+                data = resp.get_json(silent=True)
+                if isinstance(data, dict):
+                    data["aviso_legal"] = _AVISO_ILUSTRATIVO[path]
+                    resp.set_data(json.dumps(data, ensure_ascii=False))
+                    resp.mimetype = "application/json"
+        except Exception as exc:
+            logger.debug("Post-proceso de respuesta omitido: %s", exc)
+        return resp
     analytics = SportsAnalyticsEngine()
 
     # Rutas Auxiliares Anti-404
@@ -24089,7 +24086,7 @@ def create_app() -> Flask:
         try:
             today_str = get_current_operational_date()
             req_fecha = request.args.get("fecha", "").strip()
-            req_modo = (request.args.get("modo") or "completo").strip().lower()
+            req_modo = (request.args.get("modo") or "resumen").strip().lower()
             es_modo_resumen = req_modo in ("resumen", "light", "compacto")
             rot_st = Top3RotationManager.get_status_report()
             sync_meta = DailyAutomationPipeline.get_sync_status()
