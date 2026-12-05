@@ -2547,21 +2547,36 @@
         }
 
         async function cargarDatosCartelera(fechaPublicadaSolicitada = null) {
+            if (window.__carteleraEnVuelo) return;
+            window.__carteleraEnVuelo = true;
             try {
                 window.__carteleraCargada = true;
+                const fechaLimpia = (typeof fechaPublicadaSolicitada === 'string') ? fechaPublicadaSolicitada.trim() : '';
                 const params = new URLSearchParams();
-                if (fechaPublicadaSolicitada && /^\d{4}-\d{2}-\d{2}$/.test(String(fechaPublicadaSolicitada).trim())) {
-                    params.set('fecha', String(fechaPublicadaSolicitada).trim());
+                params.set('modo', 'resumen');
+                if (fechaLimpia && /^\d{4}-\d{2}-\d{2}$/.test(fechaLimpia)) {
+                    params.set('fecha', fechaLimpia);
                     params.set('incluir_ventana', '1');
                 }
                 if (window.__predicxionDataVersion) {
                     params.set('_v', String(window.__predicxionDataVersion));
                 }
-                const qs = params.toString() ? `?${params.toString()}` : '';
-                const res = await fetch(`${API_BASE}/obtener-pronostico${qs}`, {
-                    headers: await authHeaders(),
-                    cache: 'no-store'
-                });
+                const qs = `?${params.toString()}`;
+                const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                const timeoutId = controller ? setTimeout(() => controller.abort(), 30000) : null;
+                let res;
+                try {
+                    res = await fetch(`${API_BASE}/obtener-pronostico${qs}`, {
+                        headers: await authHeaders(),
+                        cache: 'no-store',
+                        ...(controller ? { signal: controller.signal } : {})
+                    });
+                } finally {
+                    if (timeoutId) clearTimeout(timeoutId);
+                }
+                if (!res || !res.ok) {
+                    throw new Error(`HTTP ${res ? res.status : 'SIN_RESPUESTA'} al cargar cartelera`);
+                }
                 const data = await res.json();
                 const todos = data.todos_los_partidos || data.todos || {};
                 if (todos && Object.keys(todos).length > 0) {
@@ -2628,6 +2643,8 @@
                         }
                     }, 2500);
                 }
+            } finally {
+                window.__carteleraEnVuelo = false;
             }
         }
 
@@ -3394,8 +3411,11 @@
             finally { if (btn) btn.innerHTML = `<i class="fa-solid fa-check"></i> Simulación Lista`; }
         }
 
-        document.addEventListener('DOMContentLoaded', cargarDatosCartelera);
-        cargarDatosCartelera();
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => cargarDatosCartelera());
+        } else {
+            cargarDatosCartelera();
+        }
     
         // =========================================================================
         // CONTROLADOR TOP 3 PRONÓSTICOS DEL DÍA
