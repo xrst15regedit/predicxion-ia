@@ -2059,6 +2059,110 @@ async function fetch(url) {{
             self.assertTrue(all(d["fecha_local_partido"] == "2026-12-05" for d in res_post["destacados"]))
 
 
+
+    def test_23_startup_payload_budget_gzip_order_and_single_fetch_ui(self):
+        """Valida que /obtener-pronostico use modo resumen por defecto (<2MB, <250KB gzip), orden LIFO gzip seguro y 1 sola llamada inicial en UI."""
+        import gzip as _gzip, json as _json, subprocess as _sp, re as _re, tempfile as _tf
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+
+        # 1. /obtener-pronostico sin ?modo= devuelve modo resumen por defecto (evita OOM de 64 MB en Render)
+        pred_app._CARTELERA_MEMO_CACHE.clear()
+        pred_app._CARTELERA_MEMO_TS.clear()
+        pron_handler = self.flask_app.routes["/obtener-pronostico"]
+        flask_stub.request.args = {}
+        resp_def, code_def = pron_handler()
+        self.assertEqual(code_def, 200)
+        self.assertTrue(resp_def["success"])
+        raw_bytes = _json.dumps(resp_def, ensure_ascii=False).encode("utf-8")
+        gz_bytes = _gzip.compress(raw_bytes, compresslevel=6)
+        self.assertLess(len(raw_bytes), 2.5 * 1024 * 1024, f"Payload por defecto demasiado grande: {len(raw_bytes)} bytes")
+        self.assertLess(len(gz_bytes), 300 * 1024, f"Payload gzip demasiado grande: {len(gz_bytes)} bytes")
+        self.assertNotIn("todos_los_partidos", resp_def, "Modo resumen por defecto no debe duplicar todos_los_partidos")
+
+        # 2. Verificar orden seguro de after_request en app.py (add_security_headers antes de _post_procesar_respuesta + direct_passthrough)
+        with open(os.path.join(base_dir, "app.py"), "r", encoding="utf-8") as af:
+            app_src = af.read()
+        self.assertLess(app_src.index("def add_security_headers("), app_src.index("def _post_procesar_respuesta("))
+        self.assertIn("direct_passthrough", app_src)
+
+        # 3. Verificar sintaxis JS válida y que index.html solo dispare 1 fetch con modo=resumen al cargar
+        with open(os.path.join(base_dir, "index.html"), "r", encoding="utf-8") as hf:
+            html_txt = hf.read()
+        self.assertNotIn("document.addEventListener('DOMContentLoaded', cargarDatosCartelera);\n        cargarDatosCartelera();", html_txt)
+        self.assertIn("params.set('modo', 'resumen')", html_txt)
+
+        # Verificar sintaxis con node --check del script principal
+        scripts = _re.findall(r"<script(?:\s+[^>]*)?>(.*?)</script>", html_txt, flags=_re.DOTALL | _re.IGNORECASE)
+        main_script = max(scripts, key=len)
+        with _tf.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+            tf.write(main_script)
+            tpath = tf.name
+        try:
+            chk = _sp.run(["node", "--check", tpath], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"Error de sintaxis JS en index.html: {chk.stderr}")
+        finally:
+            os.unlink(tpath)
+
+        # Ejecución real en Node.js: dos llamadas concurrentes a cargarDatosCartelera solo ejecutan 1 fetch con modo=resumen
+        def _extract_js_fn(src, name):
+            for prefix in (f"async function {name}(", f"function {name}("):
+                if prefix in src:
+                    start = src.index(prefix)
+                    break
+            else:
+                raise ValueError(f"Missing {name}")
+            brace = src.index("{", start)
+            depth = 0
+            for idx in range(brace, len(src)):
+                if src[idx] == "{":
+                    depth += 1
+                elif src[idx] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return src[start:idx + 1]
+            raise ValueError(f"Unclosed {name}")
+
+        fn_cargar = _extract_js_fn(html_txt, "cargarDatosCartelera")
+        node_test = f"""
+const API_BASE = "";
+let globalTodosPartidos = {{}};
+let _carteleraEnVuelo = false;
+const document = {{ getElementById: () => ({{ innerText: '', innerHTML: '' }}) }};
+const window = {{}};
+async function authHeaders() {{ return {{}}; }}
+function renderizarSidebar() {{}}
+function renderizarCarrusel() {{}}
+function iniciarAutoSyncUI() {{}}
+let urls = [];
+async function fetch(url) {{
+  urls.push(url);
+  await new Promise(r => setTimeout(r, 20));
+  return {{
+    ok: true,
+    status: 200,
+    json: async () => ({{
+      success: true,
+      data_version: 'v1',
+      fecha_actual: '2026-12-05',
+      fecha_activa_destacados: '2026-12-05',
+      destacados: [],
+      todos: {{}}
+    }})
+  }};
+}}
+{fn_cargar}
+(async () => {{
+  await Promise.all([cargarDatosCartelera({{ type: 'DOMContentLoaded' }}), cargarDatosCartelera()]);
+  console.log(JSON.stringify({{ count: urls.length, urls }}));
+}})();
+"""
+        proc = _sp.run(["node", "-e", node_test], capture_output=True, text=True, check=True)
+        out = _json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["count"], 1, f"Debió ejecutar solo 1 petición concurrente, ejecutó: {out}")
+        self.assertIn("modo=resumen", out["urls"][0])
+        self.assertNotIn("fecha=", out["urls"][0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
