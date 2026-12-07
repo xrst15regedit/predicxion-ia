@@ -1040,17 +1040,79 @@ class Top3RotationManager:
                 pass
 
     @classmethod
+    def freeze_published_picks(
+        cls,
+        target_date: str,
+        items: list,
+        pub_date: str = None,
+        idem_key: str = None,
+        motivo: str = None,
+    ) -> list:
+        """Regla de inmutabilidad: sella el Top 3 enviado a Telegram para que no cambie tras redeploys o actualizaciones."""
+        tdate = str(target_date)[:10]
+        clean_items = []
+        for it in (items or [])[:3]:
+            c = dict(it)
+            c.pop("an_data", None)
+            clean_items.append(c)
+        if not tdate or not clean_items:
+            return []
+        with cls._LOCK:
+            pub_by_date = cls._STATE.setdefault("selecciones_por_fecha", {})
+            pub_by_date[tdate] = clean_items
+            cls._STATE["fecha_partidos_publicada"] = tdate
+            if pub_date:
+                cls._STATE["fecha_publicacion"] = str(pub_date)[:10]
+            cls._STATE["cantidad_selecciones"] = len(clean_items)
+            cls._STATE["selecciones_publicadas"] = list(clean_items)
+            cls._STATE["estado_telegram"] = "ENVIADO"
+            cls._STATE["telegram_sent"] = True
+            if idem_key:
+                cls._STATE["idempotency_key"] = idem_key
+                cls._STATE["published_keys"].add(idem_key)
+            cls._STATE["published_keys"].add(tdate)
+            cls._save_persisted_state()
+            try:
+                if "db" in globals() and db and idem_key:
+                    db.collection("top3_rotaciones").document(idem_key).set({
+                        "idempotency_key": idem_key,
+                        "enviado": True,
+                        "fecha_publicacion": pub_date or cls._STATE.get("fecha_publicacion"),
+                        "fecha_partidos": tdate,
+                        "cantidad_selecciones": len(clean_items),
+                        "selecciones": clean_items,
+                        "motivo": motivo or "TOP3_INMUTABLE_TRAS_ENVIO",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }, merge=True)
+            except Exception:
+                pass
+        return [dict(x) for x in clean_items]
+
+    @classmethod
     def get_published_picks_for_date(cls, target_date: str) -> list:
+        tdate = str(target_date)[:10]
         with cls._LOCK:
             cls._load_persisted_state()
             by_d = cls._STATE.get("selecciones_por_fecha") or {}
-            items = by_d.get(str(target_date)[:10])
+            items = by_d.get(tdate)
             if isinstance(items, list) and items:
                 return [dict(x) for x in items[:3]]
-            if cls._STATE.get("fecha_partidos_publicada") == str(target_date)[:10]:
+            if cls._STATE.get("fecha_partidos_publicada") == tdate:
                 cur = cls._STATE.get("selecciones_publicadas") or []
                 if cur:
                     return [dict(x) for x in cur[:3]]
+            try:
+                if "db" in globals() and db:
+                    docs = db.collection("top3_rotaciones").where("fecha_partidos", "==", tdate).stream()
+                    for d in docs:
+                        d_dict = d.to_dict() or {}
+                        sels = d_dict.get("selecciones") or []
+                        if isinstance(sels, list) and sels:
+                            clean_sels = [dict(x) for x in sels[:3]]
+                            cls._STATE.setdefault("selecciones_por_fecha", {})[tdate] = clean_sels
+                            return [dict(x) for x in clean_sels]
+            except Exception:
+                pass
             return []
 
     @classmethod
@@ -1434,8 +1496,12 @@ def ejecutar_envio_automatico_top5(
             if precalculated_items is not None:
                 items = list(precalculated_items)[:3]
             else:
-                matches_day = [f for f in ALL_FIXTURES_POOL if is_competition_enabled(f.get("codigo_liga", ""), f.get("liga", "")) and resolve_match_local_date(f)[1] == target_date]
-                items = _seleccionar_top3_verificado(matches_day, target_date, limit=3)
+                frozen_tg = Top3RotationManager.get_published_picks_for_date(target_date)
+                if frozen_tg:
+                    items = list(frozen_tg)[:3]
+                else:
+                    matches_day = [f for f in ALL_FIXTURES_POOL if is_competition_enabled(f.get("codigo_liga", ""), f.get("liga", "")) and resolve_match_local_date(f)[1] == target_date]
+                    items = _seleccionar_top3_verificado(matches_day, target_date, limit=3)
 
             if not items:
                 return False, "No se encontraron partidos con datos verificables para la fecha activa."
@@ -1473,6 +1539,13 @@ def ejecutar_envio_automatico_top5(
             if resp.status_code == 200:
                 _marcar_enviado_top5_fecha(idem_key, motivo)
                 _marcar_enviado_top5_fecha(target_date, motivo)
+                Top3RotationManager.freeze_published_picks(
+                    target_date,
+                    items[:3],
+                    pub_date=pub_date,
+                    idem_key=idem_key,
+                    motivo=motivo,
+                )
                 Top3RotationManager.mark_key_published(idem_key, {
                     "fecha_publicacion": pub_date,
                     "fecha_partidos": target_date,
@@ -24625,8 +24698,7 @@ def create_app() -> Flask:
                 matches_day = [dict(f) for f in master_pool if resolve_match_local_date(f)[1] == target_date]
 
             limite_top = min(3, max(1, int(request.args.get("limit", 3))))
-            recalcular = str(request.args.get("recalcular") or "").strip().lower() in ("1", "true", "si")
-            frozen_picks = [] if recalcular else Top3RotationManager.get_published_picks_for_date(target_date)
+            frozen_picks = Top3RotationManager.get_published_picks_for_date(target_date)
             def _norm_pair(p):
                 return (_norm_equipo(p.get("local", "")), _norm_equipo(p.get("visitante", "")))
             day_pairs = {_norm_pair(m) for m in matches_day}
