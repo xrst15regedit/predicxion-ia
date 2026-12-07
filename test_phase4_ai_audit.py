@@ -1697,7 +1697,7 @@ console.log(JSON.stringify({{
             disk_cal = _json.load(jf)
         emb_cal = _json.loads(_zlib.decompress(_b64.b64decode(pred_app.EMBEDDED_CALENDAR_2026_2027_B64.encode("ascii"))).decode("utf-8"))
         self.assertEqual(len(disk_cal), len(emb_cal))
-        self.assertEqual(len(disk_cal), 2046)
+        self.assertEqual(len(disk_cal), 2069)
         for d_item, e_item in zip(disk_cal, emb_cal):
             for field in ("id_partido", "local", "visitante", "fecha", "fecha_utc", "hora", "liga", "codigo_liga"):
                 self.assertEqual(d_item.get(field), e_item.get(field), f"Desfase JSON vs embebido en {d_item.get('id_partido')}.{field}")
@@ -1963,18 +1963,18 @@ async function fetch(url) {{
             self.assertGreaterEqual(w_end, "2027-03-04")
             pred_app.invalidate_calendar_caches(rebuild_pool=True)
 
-            # 2. Carga los 823 partidos del periodo 2026-12-04..2027-03-04 sin duplicados
+            # 2. Carga los 822 partidos oficiales del periodo 2026-12-04..2027-03-04 sin duplicados
             ranged = [
                 f for f in pred_app.ALL_FIXTURES_POOL
                 if "2026-12-04" <= pred_app.resolve_match_local_date(f)[1] <= "2027-03-04"
             ]
-            self.assertEqual(len(ranged), 823)
+            self.assertEqual(len(ranged), 822)
             ids_r = [f["id_partido"] for f in ranged]
             self.assertEqual(len(ids_r), len(set(ids_r)))
 
             # 3. /obtener-pronostico sin ?fecha en 2026-12-04:
-            #    - muestra partidos del 04/12/2026 en destacados
-            #    - incluye partidos hasta el 04/03/2027 en todos
+            #    - muestra los 5 partidos del 04/12/2026 en destacados
+            #    - incluye partidos hasta el 03/03/2027 en todos
             #    - NO muestra partidos del 27 ni 28 de noviembre
             #    - ignora estado vencido 2026-11-28 y coincide con Top 3 en 2026-12-04
             flask_stub.request.args = {"modo": "resumen"}
@@ -1983,7 +1983,7 @@ async function fetch(url) {{
             self.assertEqual(res_dec4["fecha_actual"], "2026-12-04")
             self.assertEqual(res_dec4["fecha_activa_destacados"], "2026-12-04")
             self.assertEqual(res_dec4["top3_fecha_publicada"], "2026-12-04")
-            self.assertEqual(len(res_dec4["destacados"]), 6)
+            self.assertEqual(len(res_dec4["destacados"]), 5)
             self.assertTrue(all(d["fecha_local_partido"] == "2026-12-04" for d in res_dec4["destacados"]))
 
             all_todos_dates = set()
@@ -1991,7 +1991,7 @@ async function fetch(url) {{
                 for m in mlist:
                     all_todos_dates.add(m["fecha_local_partido"])
             self.assertIn("2026-12-04", all_todos_dates)
-            self.assertIn("2027-03-04", all_todos_dates)
+            self.assertIn("2027-03-03", all_todos_dates)
             self.assertTrue(any(d >= "2027-01-01" for d in all_todos_dates))
             self.assertNotIn("2026-11-27", all_todos_dates)
             self.assertNotIn("2026-11-28", all_todos_dates)
@@ -2003,16 +2003,16 @@ async function fetch(url) {{
             self.assertEqual(t3_dec4["fecha"], "2026-12-04")
             self.assertEqual(t3_dec4["fecha_partidos_publicada"], "2026-12-04")
 
-            # 4. ?fecha=2027-03-04 devuelve ÚNICAMENTE partidos del 04/03/2027 (tanto en destacados como en todos)
-            flask_stub.request.args = {"fecha": "2027-03-04", "modo": "resumen"}
-            res_mar4, c_mar4 = pron_handler()
-            self.assertEqual(c_mar4, 200)
-            self.assertEqual(res_mar4["fecha_activa_destacados"], "2027-03-04")
-            self.assertEqual(len(res_mar4["destacados"]), 4)
-            self.assertTrue(all(d["fecha_local_partido"] == "2027-03-04" for d in res_mar4["destacados"]))
-            todos_mar4_items = [m for ml in res_mar4["todos"].values() for m in ml]
-            self.assertEqual(len(todos_mar4_items), 4)
-            self.assertTrue(all(m["fecha_local_partido"] == "2027-03-04" for m in todos_mar4_items))
+            # 4. ?fecha=2027-03-03 devuelve ÚNICAMENTE partidos del 03/03/2027 (tanto en destacados como en todos)
+            flask_stub.request.args = {"fecha": "2027-03-03", "modo": "resumen"}
+            res_mar3, c_mar3 = pron_handler()
+            self.assertEqual(c_mar3, 200)
+            self.assertEqual(res_mar3["fecha_activa_destacados"], "2027-03-03")
+            self.assertEqual(len(res_mar3["destacados"]), 10)
+            self.assertTrue(all(d["fecha_local_partido"] == "2027-03-03" for d in res_mar3["destacados"]))
+            todos_mar3_items = [m for ml in res_mar3["todos"].values() for m in ml]
+            self.assertEqual(len(todos_mar3_items), 10)
+            self.assertTrue(all(m["fecha_local_partido"] == "2027-03-03" for m in todos_mar3_items))
 
         # 5. Reconstrucción de ratings reales (cuando existen partidos verificados, /api/v1/datos/estado NO devuelve 0 equipos ni 0 partidos)
         pred_app.RATINGS_REALES.clear()
@@ -2268,6 +2268,108 @@ async function fetch(url) {{
             self.assertEqual(chk.returncode, 0, f"Error JS en index.html: {chk.stderr}")
         finally:
             os.unlink(tpath)
+
+
+    def test_25_dec05_28_matches_frozen_top3_and_ui_filters(self):
+        """Valida calendario ordenado cronológicamente (28 partidos 2026-12-05), Top 3 congelado sin reenvío y filtros_rapidos en destacados."""
+        import json as _json
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(base_dir, "calendario_completo_temporada_2026_2027.json"), "r", encoding="utf-8") as cf:
+            cal = _json.load(cf)
+
+        # 1. Validar orden cronológico y exactamente 28 partidos el 2026-12-05
+        peru_tz = timezone(timedelta(hours=-5))
+        prev_key = None
+        dec5_by_league = {}
+        for fx in cal:
+            dt_pe = datetime.fromisoformat(fx["fecha_utc"].replace("Z", "+00:00")).astimezone(peru_tz)
+            k = (dt_pe.strftime("%Y-%m-%d"), dt_pe.strftime("%H:%M"), fx.get("codigo_liga", ""), fx.get("local", ""))
+            self.assertNotEqual(
+                str(fx.get("local") or "").strip().lower(),
+                str(fx.get("visitante") or "").strip().lower(),
+                f"Partido inválido con local == visitante: {fx}",
+            )
+            if prev_key is not None:
+                self.assertGreaterEqual(k, prev_key, f"Calendario desordenado: {k} < {prev_key}")
+            prev_key = k
+            if k[0] == "2026-12-05":
+                dec5_by_league[fx.get("codigo_liga", "")] = dec5_by_league.get(fx.get("codigo_liga", ""), 0) + 1
+
+        self.assertEqual(sum(dec5_by_league.values()), 28)
+        self.assertEqual(dec5_by_league, {"BL1": 6, "PD": 4, "FL1": 5, "PL": 7, "SA": 3, "PPL": 3})
+
+        # 2. Validar filtros_rapidos en destacados de /obtener-pronostico?fecha=2026-12-05
+        pron_handler = self.flask_app.routes["/obtener-pronostico"]
+        flask_stub.request.args = {"fecha": "2026-12-05", "modo": "resumen"}
+        res_dec5, code_dec5 = pron_handler()
+        self.assertEqual(code_dec5, 200)
+        self.assertEqual(len(res_dec5["destacados"]), 28)
+        self.assertTrue(all("filtros_rapidos" in d for d in res_dec5["destacados"]))
+
+        # 3. Validar Top 3 congelado para 2026-12-05 (sin reenvío a Telegram en rotación/redeploy)
+        for idx_t, (eq_a, eq_b) in enumerate([
+            ("Rayo Vallecano", "Levante"),
+            ("Lille", "Auxerre"),
+            ("Union Berlin", "Hamburgo"),
+        ]):
+            for d_idx in range(1, 5):
+                f_hist = f"2026-11-{10 + d_idx:02d}"
+                pred_app._VERIFIED_RESULTS_CACHE[(f_hist, pred_app._norm_equipo(eq_a), pred_app._norm_equipo(eq_b))] = {
+                    "finished": True, "score_home": 2, "score_away": 1,
+                    "competicion": "Liga", "codigo_liga": "PD",
+                    "tipo_entidad": "club", "es_oficial": True, "simulado": False, "source": "football-data.org",
+                }
+        pred_app.SportsAnalyticsEngine.rebuild_verified_history_index()
+        pred_app.Top3RotationManager.reset_state()
+        pred_app.Top3RotationManager._BYPASS_DEFAULT_PINNED = False
+        pred_app.Top3RotationManager._load_persisted_state()
+
+        top3_handler = self.flask_app.routes["/api/v1/top3/daily"]
+        flask_stub.request.args = {"fecha": "2026-12-05"}
+        t3_resp = top3_handler()
+        t3_resp = t3_resp[0] if isinstance(t3_resp, tuple) else t3_resp
+        self.assertTrue(t3_resp["success"])
+        self.assertEqual(len(t3_resp["top3"]), 3)
+        self.assertEqual(
+            [p["partido"] for p in t3_resp["top3"]],
+            ["Rayo Vallecano vs Levante", "Lille vs Auxerre", "Union Berlin vs Hamburgo"],
+        )
+
+        with patch.object(pred_app, "ejecutar_envio_automatico_top5") as mock_tg:
+            rot_res = pred_app.Top3RotationManager.check_and_run_rotation(
+                now_pe=datetime(2026, 12, 4, 22, 5, 0, tzinfo=peru_tz),
+                target_date_override="2026-12-05",
+            )
+            self.assertTrue(rot_res["already_published"])
+            self.assertFalse(rot_res["executed"])
+            mock_tg.assert_not_called()
+
+        # 3b. Validar 2026-12-07 (hoy): exactamente 4 partidos reales y descarte automático de Top 3 obsoleto en Firestore/disco
+        flask_stub.request.args = {"fecha": "2026-12-07", "modo": "resumen"}
+        res_dec7, code_dec7 = pron_handler()
+        self.assertEqual(code_dec7, 200)
+        self.assertEqual(
+            [d["partido"] for d in res_dec7["destacados"]],
+            ["Venezia vs Sassuolo", "Fiorentina vs Cagliari", "Sevilla vs Málaga CF", "Alverca vs Moreirense"],
+        )
+        pred_app.Top3RotationManager._STATE.setdefault("selecciones_por_fecha", {})["2026-12-07"] = [
+            {"partido": "Sporting CP vs Marítimo", "local": "Sporting CP", "visitante": "Marítimo", "liga": "Primeira Liga"},
+            {"partido": "Fiorentina vs Cagliari", "local": "Fiorentina", "visitante": "Cagliari", "liga": "Serie A"},
+            {"partido": "Villarreal vs Real Sociedad", "local": "Villarreal", "visitante": "Real Sociedad", "liga": "LaLiga EA Sports"},
+        ]
+        flask_stub.request.args = {"fecha": "2026-12-07"}
+        t3_dec7 = top3_handler()
+        t3_dec7 = t3_dec7[0] if isinstance(t3_dec7, tuple) else t3_dec7
+        dec7_valid_set = {"Venezia vs Sassuolo", "Fiorentina vs Cagliari", "Sevilla vs Málaga CF", "Alverca vs Moreirense"}
+        for p7 in t3_dec7["top3"]:
+            self.assertIn(p7["partido"], dec7_valid_set)
+
+        # 4. Verificar helpers nuevos en index.html
+        with open(os.path.join(base_dir, "index.html"), "r", encoding="utf-8") as hf:
+            html_txt = hf.read()
+        self.assertIn("obtenerTodosPartidosJornadaUI", html_txt)
+        self.assertIn("sugerirCombinadaSeguraSmart", html_txt)
+        self.assertIn("actualizarRetornoSmart", html_txt)
 
 
 if __name__ == "__main__":
