@@ -2364,6 +2364,35 @@ async function fetch(url) {{
         for p7 in t3_dec7["top3"]:
             self.assertIn(p7["partido"], dec7_valid_set)
 
+        # 3c. Regla permanente: lo enviado a Telegram queda sellado e inmutable en /api/v1/top3/daily (incluso con ?recalcular=1)
+        pred_app.Top3RotationManager.reset_state()
+        os.environ["TELEGRAM_BOT_TOKEN"] = "fake_token"
+        os.environ["TELEGRAM_CHANNEL_ID"] = "@fake_channel"
+        pinned_demo = [
+            {"id_partido": "sa-2026-j14-ven-sas", "partido": "Venezia vs Sassuolo", "local": "Venezia", "visitante": "Sassuolo", "liga": "Serie A", "codigo_liga": "SA", "mercado": "Más de 1.5 Goles", "seleccion": "Más de 1.5 Goles", "probabilidad": "78%", "cuota": "1.28"},
+            {"id_partido": "sa-2026-j14-fio-cag", "partido": "Fiorentina vs Cagliari", "local": "Fiorentina", "visitante": "Cagliari", "liga": "Serie A", "codigo_liga": "SA", "mercado": "1X", "seleccion": "1X", "probabilidad": "81%", "cuota": "1.23"},
+            {"id_partido": "pd-2026-j15-sev-mal", "partido": "Sevilla vs Málaga CF", "local": "Sevilla", "visitante": "Málaga CF", "liga": "LaLiga EA Sports", "codigo_liga": "PD", "mercado": "Más de 1.5 Goles", "seleccion": "Más de 1.5 Goles", "probabilidad": "74%", "cuota": "1.35"},
+        ]
+        mock_ok_tg = MagicMock()
+        mock_ok_tg.status_code = 200
+        with patch.object(pred_app.requests, "post", return_value=mock_ok_tg):
+            ok_tg, _ = pred_app.ejecutar_envio_automatico_top5(
+                motivo="TEST_INMUTABLE",
+                force=True,
+                target_date_override="2026-12-07",
+                precalculated_items=pinned_demo,
+                idempotency_key="top3:2026-12-06:2026-12-07",
+                fecha_publicacion="2026-12-06",
+            )
+        self.assertTrue(ok_tg)
+        flask_stub.request.args = {"fecha": "2026-12-07", "recalcular": "1"}
+        t3_locked = top3_handler()
+        t3_locked = t3_locked[0] if isinstance(t3_locked, tuple) else t3_locked
+        self.assertEqual(
+            [p["partido"] for p in t3_locked["top3"]],
+            ["Venezia vs Sassuolo", "Fiorentina vs Cagliari", "Sevilla vs Málaga CF"],
+        )
+
         # 4. Verificar helpers nuevos en index.html
         with open(os.path.join(base_dir, "index.html"), "r", encoding="utf-8") as hf:
             html_txt = hf.read()
