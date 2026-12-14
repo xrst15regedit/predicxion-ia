@@ -444,7 +444,7 @@
                                 <p class="text-[11px] text-slate-400 m-0">Elige entre todos los partidos del día. Detecta contradicciones, calcula retorno estimado y sugiere 1 reemplazo más seguro.</p>
                             </div>
                             <div class="flex items-center gap-2 flex-wrap">
-                                <button onclick="sugerirCombinadaSeguraSmart()" class="text-[11px] bg-emerald-950 hover:bg-emerald-900 text-accentGreen border border-emerald-500/50 font-black px-2.5 py-1 rounded-lg cursor-pointer">✨ Sugerir Combinada Segura (3 picks)</button>
+                                <button onclick="sugerirCombinadaSeguraSmart()" class="text-[11px] bg-emerald-950 hover:bg-emerald-900 text-accentGreen border border-emerald-500/50 font-black px-2.5 py-1 rounded-lg cursor-pointer">✨ Sugerir Combinada Segura (2–5 picks)</button>
                                 <button onclick="limpiarConstructorSmart()" class="text-[11px] text-slate-400 hover:text-white border border-cardBorder px-2.5 py-1 rounded-lg cursor-pointer">Limpiar boleto</button>
                             </div>
                         </div>
@@ -530,7 +530,7 @@
                 <div id="match-detail-view" class="hidden w-full max-w-[1600px] mx-auto mb-6"></div>
                 <div id="welcome-view" class="flex-1 flex flex-col justify-center items-center text-center max-w-xl mx-auto py-12">
                     <i class="fa-solid fa-chart-pie text-4xl text-accentGreen mb-4"></i>
-                    <h2 class="text-2xl font-black text-white m-0">Terminal Cuantitativa Institucional</h2>
+                    <h2 class="text-2xl font-black text-white m-0">Centro de Pronósticos</h2>
                     <p class="text-xs text-slate-400 mt-2">Selecciona un partido del menú lateral o del carrusel para auditar los 7 Pilares Cuantitativos y la simulación Monte Carlo de 10,000 partidos.</p>
                 </div>
 
@@ -549,13 +549,24 @@
                     </div>
                     <!-- Filtros Rápidos por Mercado -->
                     <div id="filtros-mercado-bar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2 px-1">
-                        <button onclick="filtrarCarruselMercado('todos')" data-filtro="todos" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-black border border-accentGreen bg-emerald-950 text-accentGreen whitespace-nowrap cursor-pointer">⚡ Todos</button>
-                        <button onclick="filtrarCarruselMercado('over25')" data-filtro="over25" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">⚽ Más Goles (+2.5)</button>
-                        <button onclick="filtrarCarruselMercado('btts')" data-filtro="btts" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">🎯 Ambos Anotan</button>
-                        <button onclick="filtrarCarruselMercado('corners')" data-filtro="corners" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">🚩 Más Córners</button>
-                        <button onclick="filtrarCarruselMercado('cards')" data-filtro="cards" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">🟨 Más Tarjetas</button>
-                        <button onclick="filtrarCarruselMercado('favorito')" data-filtro="favorito" class="btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer">🛡️ Favorito Sólido</button>
-                        <button onclick="abrirComparadorPartidos()" class="ml-auto px-2.5 py-1 rounded-lg text-[10px] font-black border border-cyan-500/40 bg-cyan-950/60 text-cyan-300 hover:bg-cyan-900/60 whitespace-nowrap cursor-pointer">⚖️ Comparar A vs B</button>
+                        <button onclick="filtrarCarruselMercado('todos')" data-filtro="todos" class="btn-filtro-mercado px-3 py-1.5 rounded-xl text-[11px] font-black border border-accentGreen bg-emerald-950 text-accentGreen whitespace-nowrap cursor-pointer transition shadow-sm">⚡ Todos</button>
+                        <div class="flex items-center rounded-xl border border-cardBorder bg-cardDark overflow-hidden flex-shrink-0" id="filtro-goles-wrap">
+                            <button onclick="filtrarCarruselMercado(document.getElementById('filtro-goles-linea').value)" data-filtro="goles" class="btn-filtro-mercado px-2.5 py-1.5 text-[11px] font-bold text-slate-200 hover:text-white whitespace-nowrap cursor-pointer transition">⚽ Goles</button>
+                            <select id="filtro-goles-linea" onchange="filtrarCarruselMercado(this.value)" class="bg-slate-900 text-accentGreen font-mono font-bold text-[10px] px-2 py-1.5 border-l border-cardBorder focus:outline-none cursor-pointer">
+                                <option value="over25">+2.5</option>
+                                <option value="over15">+1.5</option>
+                                <option value="over35">+3.5</option>
+                                <option value="under15">-1.5</option>
+                                <option value="under25">-2.5</option>
+                                <option value="under35">-3.5</option>
+                                <option value="under45">-4.5</option>
+                            </select>
+                        </div>
+                        <button onclick="filtrarCarruselMercado('btts')" data-filtro="btts" class="btn-filtro-mercado px-3 py-1.5 rounded-xl text-[11px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer transition">🎯 Ambos Anotan</button>
+                        <button onclick="filtrarCarruselMercado('corners')" data-filtro="corners" class="btn-filtro-mercado px-3 py-1.5 rounded-xl text-[11px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer transition">🚩 Más Córners</button>
+                        <button onclick="filtrarCarruselMercado('cards')" data-filtro="cards" class="btn-filtro-mercado px-3 py-1.5 rounded-xl text-[11px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer transition">🟨 Más Tarjetas</button>
+                        <button onclick="filtrarCarruselMercado('favorito')" data-filtro="favorito" class="btn-filtro-mercado px-3 py-1.5 rounded-xl text-[11px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer transition">🛡️ Favorito Sólido</button>
+                        <button onclick="abrirComparadorPartidos()" class="ml-auto px-3 py-1.5 rounded-xl text-[11px] font-black border border-cyan-500/50 bg-cyan-950/70 text-cyan-300 hover:bg-cyan-900/80 whitespace-nowrap cursor-pointer transition shadow-sm">⚖️ Comparar A vs B</button>
                     </div>
                     <div id="comparador-panel" class="hidden bg-cardDark border border-cyan-500/40 rounded-2xl p-4 mb-3 space-y-3">
                         <div class="flex items-center justify-between">
@@ -2707,7 +2718,8 @@
                     fActual,
                     fActivaDest,
                     fechaPublicacion: data.fecha_publicacion || fActivaDest,
-                    mensajeJornada: data.mensaje_jornada
+                    mensajeJornada: data.mensaje_jornada,
+                    estadoCompeticiones: data.estado_competiciones || {}
                 };
                 if (document.getElementById('destacados-count')) document.getElementById('destacados-count').innerText = `(${destacados.length})`;
                 renderizarCarrusel(destacados);
@@ -2853,12 +2865,18 @@
                     const prob1X2 = p.probabilidades?.["1X2"] || {};
                     html += `
                         <div onclick="mostrarDetalle('${p.id_partido}')" class="p-2.5 px-3 hover:bg-cardDark/80 cursor-pointer transition">
-                            <div class="flex items-center justify-between">
-                                <div class="space-y-0.5 w-[75%] text-left">
-                                    <div class="font-bold text-slate-200 truncate text-[11px]">${esc(p.local)}</div>
-                                    <div class="text-slate-400 font-medium truncate text-[11px]">${esc(p.visitante)}</div>
+                            <div class="flex items-center justify-between gap-2">
+                                <div class="space-y-1 w-[74%] text-left min-w-0">
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        ${generarEscudoEquipoHtml(p.local, true, p.logo_local, p.fallback_logo_local, "w-4 h-4", "text-[7px]")}
+                                        <span class="font-bold text-slate-200 truncate text-[11px]">${esc(p.local)}</span>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        ${generarEscudoEquipoHtml(p.visitante, false, p.logo_visitante, p.fallback_logo_visitante, "w-4 h-4", "text-[7px]")}
+                                        <span class="text-slate-400 font-medium truncate text-[11px]">${esc(p.visitante)}</span>
+                                    </div>
                                 </div>
-                                <div class="text-right">
+                                <div class="text-right flex-shrink-0">
                                     <div class="text-[9px] text-accentGreen font-bold font-mono">${p.fecha ? p.fecha.slice(5) : ''}</div>
                                     <span class="text-[8px] font-mono text-cyan-400 border border-cyan-900/40 rounded px-1">${prob1X2["1"] || 0}% / ${prob1X2["2"] || 0}%</span>
                                 </div>
@@ -2868,6 +2886,20 @@
                 });
                 html += `</div></div>`;
                 id++;
+            }
+            const estComp = (window.globalCarteleraMeta && window.globalCarteleraMeta.estadoCompeticiones) || {};
+            const bsaInfo = estComp.BSA;
+            if (bsaInfo && (!ligas[bsaInfo.nombre] || ligas[bsaInfo.nombre].length === 0) && (!query || 'brasileirao serie a'.includes(query))) {
+                html += `
+                    <div class="border border-cardBorder/70 rounded-xl overflow-hidden bg-cardDark/30 mb-2">
+                        <div class="w-full p-2.5 px-3 text-left font-bold text-xs text-slate-400 bg-cardDark/80 flex justify-between items-center">
+                            <span class="truncate flex items-center gap-1.5"><i class="fa-solid fa-trophy text-[10px] text-amber-400"></i> ${esc(bsaInfo.nombre)}</span>
+                            <span class="text-[9px] bg-amber-950/60 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-mono">0</span>
+                        </div>
+                        <div class="p-2.5 px-3 text-[10px] text-amber-300/90 bg-baseDark/50">
+                            ${esc(bsaInfo.mensaje || 'Partidos no disponibles • Temporada finalizada o sin fecha programada')}
+                        </div>
+                    </div>`;
             }
             cont.innerHTML = html || `<p class="text-xs text-slate-500 py-6">No se encontraron ligas.</p>`;
             document.getElementById('sidebar-total-badge').innerText = total;
@@ -3118,7 +3150,7 @@
                             <button onclick="enviarFijaDePartido('${item.id_partido}')" class="solo-admin hidden bg-sky-500/20 hover:bg-sky-500/30 text-sky-400 border border-sky-500/40 text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition" title="Enviar esta fija directamente al grupo VIP">
                                 <i class="fa-brands fa-telegram"></i> Emitir a Telegram VIP
                             </button>
-                            <span class="text-xs text-slate-400 font-mono">${(item.fecha || "").split(" ")[0]} • ${(item.fecha || "").split(" ")[1] || "19:00"} UTC</span>
+                            <span class="text-xs text-slate-300 font-mono bg-baseDark px-2.5 py-1 rounded-lg border border-cardBorder">${(item.fecha || "").split(" ")[0]} • ${(item.fecha || "").split(" ")[1] || "15:00"} Hora Perú</span>
                         </div>
                     </div>
 
@@ -3143,7 +3175,7 @@
                                         <i class="fa-solid fa-bolt mr-1"></i> SEÑAL PRINCIPAL DEL MOTOR
                                     </span>
                                     <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-                                        ${(item.pronostico_principal?.num_selecciones === 2) ? '2 Selecciones (Máximo)' : '1 Selección Directa'} • Cero Hándicap
+                                        Pick Principal
                                     </span>
                                     <span class="text-[10px] font-mono text-emerald-400">
                                         <i class="fa-solid fa-shield-halved mr-1"></i>${esc(item.pronostico_principal?.signal_hash || 'ODD-VERIFIED')}
@@ -3178,8 +3210,8 @@
                         <!-- Consenso de 5 Columnas de los Modelos Cuantitativos Mundiales -->
                         <div class="pt-1">
                             <div class="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-[#00e676] mb-1">
-                                <span><i class="fa-solid fa-layer-group mr-1"></i> Desglose de Cálculos Estadísticos del Motor (5/5 Indicadores en Verde)</span>
-                                <span class="font-mono text-emerald-300">Validación Cruzada ✓</span>
+                                <span><i class="fa-solid fa-layer-group mr-1"></i> Indicadores Clave del Partido</span>
+                                <span class="font-mono text-emerald-300">Modelo Estadístico</span>
                             </div>
                             ${renderizarConsenso5ModelosHtml(item.consenso_5_modelos || item.pronostico_principal?.consenso_5_modelos, {
                                 safety_margin: item.pronostico_principal?.safety_margin,
@@ -3545,19 +3577,43 @@
         let _filtroMercadoActivo = 'todos';
         function filtrarCarruselMercado(filtro) {
             _filtroMercadoActivo = filtro || 'todos';
+            const esFiltroGoles = ['over15','over25','over35','under15','under25','under35','under45'].includes(_filtroMercadoActivo);
             document.querySelectorAll('.btn-filtro-mercado').forEach(b => {
-                const act = b.dataset.filtro === _filtroMercadoActivo;
-                b.className = act
-                    ? 'btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-black border border-accentGreen bg-emerald-950 text-accentGreen whitespace-nowrap cursor-pointer'
-                    : 'btn-filtro-mercado px-2.5 py-1 rounded-lg text-[10px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer';
+                const act = (b.dataset.filtro === _filtroMercadoActivo) || (esFiltroGoles && b.dataset.filtro === 'goles');
+                if (b.dataset.filtro === 'goles') {
+                    b.className = act
+                        ? 'btn-filtro-mercado px-2.5 py-1.5 text-[11px] font-black bg-emerald-950 text-accentGreen whitespace-nowrap cursor-pointer transition'
+                        : 'btn-filtro-mercado px-2.5 py-1.5 text-[11px] font-bold text-slate-300 hover:text-white whitespace-nowrap cursor-pointer transition';
+                } else {
+                    b.className = act
+                        ? 'btn-filtro-mercado px-3 py-1.5 rounded-xl text-[11px] font-black border border-accentGreen bg-emerald-950 text-accentGreen whitespace-nowrap cursor-pointer transition shadow-sm'
+                        : 'btn-filtro-mercado px-3 py-1.5 rounded-xl text-[11px] font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white whitespace-nowrap cursor-pointer transition';
+                }
             });
+            const wrapGoles = document.getElementById('filtro-goles-wrap');
+            if (wrapGoles) {
+                wrapGoles.className = esFiltroGoles
+                    ? 'flex items-center rounded-xl border border-accentGreen bg-emerald-950 overflow-hidden flex-shrink-0 shadow-sm'
+                    : 'flex items-center rounded-xl border border-cardBorder bg-cardDark overflow-hidden flex-shrink-0';
+            }
             const todosDia = obtenerTodosPartidosJornadaUI();
             const base = todosDia.length ? todosDia : (Array.isArray(window.globalDestacadosMemoria) ? [...window.globalDestacadosMemoria] : []);
             const fr = (d, k) => Number((d.filtros_rapidos || {})[k] || 0);
+            const goalKeyMap = {
+                over15: 'over_1_5',
+                over25: 'over_2_5',
+                over35: 'over_3_5',
+                under15: 'under_1_5',
+                under25: 'under_2_5',
+                under35: 'under_3_5',
+                under45: 'under_4_5'
+            };
             let filtrados = [...base];
-            if (_filtroMercadoActivo === 'over25') {
-                const f = filtrados.filter(d => fr(d, 'over_2_5') >= 50);
-                filtrados = (f.length ? f : filtrados.filter(d => fr(d, 'over_2_5') > 0)).sort((a, b) => fr(b, 'over_2_5') - fr(a, 'over_2_5'));
+            if (goalKeyMap[_filtroMercadoActivo]) {
+                const gk = goalKeyMap[_filtroMercadoActivo];
+                const umbral = _filtroMercadoActivo.startsWith('under15') ? 25 : 50;
+                const f = filtrados.filter(d => fr(d, gk) >= umbral);
+                filtrados = (f.length ? f : filtrados.filter(d => fr(d, gk) > 0)).sort((a, b) => fr(b, gk) - fr(a, gk));
             } else if (_filtroMercadoActivo === 'btts') {
                 const f = filtrados.filter(d => fr(d, 'btts') >= 50);
                 filtrados = (f.length ? f : filtrados.filter(d => fr(d, 'btts') > 0)).sort((a, b) => fr(b, 'btts') - fr(a, 'btts'));
@@ -3698,24 +3754,38 @@
                 mostrarToast('Espera a que cargue la jornada para sugerir picks.');
                 return;
             }
-            const ordenados = [...lista].sort((a, b) => {
-                const pa = Number((a.pronostico_principal || {}).confidence_pct || (a.filtros_rapidos || {}).favorito_pct || 55);
-                const pb = Number((b.pronostico_principal || {}).confidence_pct || (b.filtros_rapidos || {}).favorito_pct || 55);
-                return pb - pa;
-            }).slice(0, 3);
-            _smartParlaySelections = ordenados.map(m => {
+            const candidatos = lista.map(m => {
                 const p1x2 = (m.probabilidades && m.probabilidades['1X2']) || {};
                 const p1 = Number(p1x2['1'] || 0);
                 const p2 = Number(p1x2['2'] || 0);
                 const px = Number(p1x2['X'] || 25);
                 const fr = m.filtros_rapidos || {};
+                const p1x = p1 + px;
+                const px2 = p2 + px;
+                const o15 = Number(fr.over_1_5 || 0);
+                const confBase = Number((m.pronostico_principal || {}).confidence_pct || 0);
                 let mercado = 'OVER_1_5';
-                if (p1 + px >= 75 && p1 >= p2) mercado = '1X';
-                else if (p2 + px >= 75 && p2 > p1) mercado = 'X2';
-                else if (Number(fr.over_2_5 || 0) >= 58) mercado = 'OVER_1_5';
-                return { id_partido: String(m.id_partido), mercado };
-            });
+                let score = o15 || confBase || 65;
+                if (p1x >= 76 && p1x >= px2 && p1x >= o15) {
+                    mercado = '1X';
+                    score = p1x;
+                } else if (px2 >= 76 && px2 > p1x && px2 >= o15) {
+                    mercado = 'X2';
+                    score = px2;
+                } else if (o15 >= 72) {
+                    mercado = 'OVER_1_5';
+                    score = o15;
+                } else {
+                    score = Math.max(confBase, p1x, px2, o15);
+                }
+                return { id_partido: String(m.id_partido), mercado, score };
+            }).sort((a, b) => b.score - a.score);
+
+            const elegidos = candidatos.filter(c => c.score >= 72).slice(0, 5);
+            const seleccionFinal = elegidos.length >= 2 ? elegidos : candidatos.slice(0, Math.min(2, candidatos.length));
+            _smartParlaySelections = seleccionFinal.map(c => ({ id_partido: c.id_partido, mercado: c.mercado }));
             await evaluarSmartParlayBuilder();
+            mostrarToast(`Combinada sugerida con ${_smartParlaySelections.length} selecciones seguras.`);
         }
 
         async function aplicarReemplazoSmart() {
@@ -3784,29 +3854,56 @@
                     </tr>`;
             };
             const tablaHtml = `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-2">
+                    <div class="bg-baseDark border ${winA ? 'border-accentGreen/60' : 'border-cardBorder'} rounded-xl p-3 flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            ${generarEscudoEquipoHtml(a.local || a.partido, true, a.logo_local, null, "w-7 h-7", "text-[9px]")}
+                            <div class="min-w-0">
+                                <div class="text-xs font-black text-white truncate">${esc(a.partido)} ${winA ? '<span class="text-accentGreen">🏆</span>' : ''}</div>
+                                <div class="text-[10px] text-slate-400 truncate">${esc(a.liga)} • Pick: <strong class="text-accentGreen">${esc(a.pick_principal)}</strong></div>
+                            </div>
+                        </div>
+                        <span class="font-mono text-xs font-black text-accentGreen">${a.confianza_pct}%</span>
+                    </div>
+                    <div class="bg-baseDark border ${!winA ? 'border-accentGreen/60' : 'border-cardBorder'} rounded-xl p-3 flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            ${generarEscudoEquipoHtml(b.local || b.partido, true, b.logo_local, null, "w-7 h-7", "text-[9px]")}
+                            <div class="min-w-0">
+                                <div class="text-xs font-black text-white truncate">${esc(b.partido)} ${!winA ? '<span class="text-accentGreen">🏆</span>' : ''}</div>
+                                <div class="text-[10px] text-slate-400 truncate">${esc(b.liga)} • Pick: <strong class="text-accentGreen">${esc(b.pick_principal)}</strong></div>
+                            </div>
+                        </div>
+                        <span class="font-mono text-xs font-black text-accentGreen">${b.confianza_pct}%</span>
+                    </div>
+                </div>
                 <div class="overflow-x-auto rounded-xl border border-cardBorder bg-baseDark">
                     <table class="w-full text-left text-[11px]">
                         <thead class="bg-cardDark text-slate-300">
                             <tr>
-                                <th class="py-2 px-2">Métrica Clave</th>
-                                <th class="py-2 px-2 ${winA ? 'text-accentGreen' : 'text-white'}">${esc(a.partido)} ${winA ? '🏆 Más estable' : ''}</th>
-                                <th class="py-2 px-2 ${!winA ? 'text-accentGreen' : 'text-white'}">${esc(b.partido)} ${!winA ? '🏆 Más estable' : ''}</th>
+                                <th class="py-2 px-2">Qué comparamos</th>
+                                <th class="py-2 px-2 ${winA ? 'text-accentGreen' : 'text-white'}">${esc(a.partido)}</th>
+                                <th class="py-2 px-2 ${!winA ? 'text-accentGreen' : 'text-white'}">${esc(b.partido)}</th>
                             </tr>
                         </thead>
                         <tbody>
                             ${filaCmp('Pick recomendado', `${a.pick_principal} (${a.confianza_pct}%)`, `${b.pick_principal} (${b.confianza_pct}%)`, Number(a.confianza_pct || 0), Number(b.confianza_pct || 0))}
-                            ${filaCmp('Goles esperados (xG)', `${a.xg_total} goles`, `${b.xg_total} goles`, Number(a.xg_total || 0), Number(b.xg_total || 0))}
-                            ${filaCmp('Probabilidad +2.5 goles', `${a.over_2_5 ?? 'No estimable'}%`, `${b.over_2_5 ?? 'No estimable'}%`, a.over_2_5 != null ? Number(a.over_2_5) : null, b.over_2_5 != null ? Number(b.over_2_5) : null)}
+                            ${filaCmp('Goles esperados', `${a.xg_total} goles`, `${b.xg_total} goles`, Number(a.xg_total || 0), Number(b.xg_total || 0))}
+                            ${filaCmp('Prob. +1.5 goles', `${a.over_1_5 ?? '--'}%`, `${b.over_1_5 ?? '--'}%`, a.over_1_5 != null ? Number(a.over_1_5) : null, b.over_1_5 != null ? Number(b.over_1_5) : null)}
+                            ${filaCmp('Prob. +2.5 goles', `${a.over_2_5 ?? '--'}%`, `${b.over_2_5 ?? '--'}%`, a.over_2_5 != null ? Number(a.over_2_5) : null, b.over_2_5 != null ? Number(b.over_2_5) : null)}
+                            ${filaCmp('Ambos anotan', `${a.btts ?? '--'}%`, `${b.btts ?? '--'}%`, a.btts != null ? Number(a.btts) : null, b.btts != null ? Number(b.btts) : null)}
                             ${filaCmp('Córners estimados', a.avg_corners ?? 'No estimable', b.avg_corners ?? 'No estimable', a.avg_corners != null ? Number(a.avg_corners) : null, b.avg_corners != null ? Number(b.avg_corners) : null)}
                             ${filaCmp('Tarjetas estimadas', a.avg_cards ?? 'No estimable', b.avg_cards ?? 'No estimable', a.avg_cards != null ? Number(a.avg_cards) : null, b.avg_cards != null ? Number(b.avg_cards) : null)}
-                            ${filaCmp('Riesgo de empate (menor es mejor)', `${a.riesgo_empate_pct}%`, `${b.riesgo_empate_pct}%`, Number(a.riesgo_empate_pct || 0), Number(b.riesgo_empate_pct || 0), true)}
-                            ${filaCmp('Muestra verificada (partidos)', `${a.muestra_minima} PJ`, `${b.muestra_minima} PJ`, Number(a.muestra_minima || 0), Number(b.muestra_minima || 0))}
-                            ${filaCmp('Índice de estabilidad', a.indice_estabilidad, b.indice_estabilidad, Number(a.indice_estabilidad || 0), Number(b.indice_estabilidad || 0))}
+                            ${filaCmp('Riesgo de empate (menor mejor)', `${a.riesgo_empate_pct}%`, `${b.riesgo_empate_pct}%`, Number(a.riesgo_empate_pct || 0), Number(b.riesgo_empate_pct || 0), true)}
+                            <tr class="border-t border-cardBorder/60">
+                                <td class="py-1.5 px-2 text-slate-400 font-semibold">Racha reciente</td>
+                                <td class="py-1.5 px-2 font-mono text-[10px] text-slate-200">${esc(a.racha_local || '--')} vs ${esc(a.racha_visitante || '--')}</td>
+                                <td class="py-1.5 px-2 font-mono text-[10px] text-slate-200">${esc(b.racha_local || '--')} vs ${esc(b.racha_visitante || '--')}</td>
+                            </tr>
                         </tbody>
                     </table>
                 </div>
-                <div class="bg-cyan-950/40 border border-cyan-500/40 rounded-xl px-3 py-2 text-xs text-cyan-200 font-semibold">
-                    💡 Veredicto claro: ${esc(d.veredicto)}
+                <div class="bg-cyan-950/40 border border-cyan-500/40 rounded-xl px-3 py-2.5 text-xs text-cyan-100 leading-relaxed">
+                    💡 <strong>Conclusión:</strong> ${esc(d.veredicto)}
                 </div>`;
             if (out) out.innerHTML = tablaHtml;
         }
@@ -3959,7 +4056,7 @@
                 'from-cyan-600 to-slate-900 border-cyan-400/60'
             ];
             const pal = paletas[Math.abs(hash) % paletas.length];
-            const urlLimpia = (logoUrl && String(logoUrl).trim().startsWith('http')) ? String(logoUrl).trim() : '';
+            const urlLimpia = (logoUrl && (String(logoUrl).trim().startsWith('http') || String(logoUrl).trim().startsWith('data:image/'))) ? String(logoUrl).trim() : '';
             if (urlLimpia) {
                 return `
                     <div class="${sizeClass} mx-auto rounded-full bg-slate-900/90 border border-slate-700/80 flex items-center justify-center shadow-lg relative overflow-hidden p-1 flex-shrink-0">
@@ -4151,7 +4248,7 @@
                                                         ${catInfo.icon} ${catInfo.label}
                                                     </span>
                                                     <span class="text-[9px] font-mono font-bold px-2 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700">
-                                                        ${numSel === 1 ? '1 Selección' : '2 Selecciones (Máx)'}
+                                                        Selección Única
                                                     </span>
                                                     ${t.es_gratis_telegram ? `<span class="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-emerald-950 text-[#00e676] border border-emerald-500/40">Pick Libre Comunidad</span>` : ''}
                                                 </div>
