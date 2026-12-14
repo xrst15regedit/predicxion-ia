@@ -15853,11 +15853,18 @@ class SportsAnalyticsEngine:
             prob_cards_under_55 = None
 
         # Probabilidades exactas de GOLES (Más de / Menos de) por matriz Poisson + Dixon-Coles
-        p_under_35 = 0.0
-        for g_h in range(4):
-            for g_a in range(4 - g_h):
-                p_under_35 += cls.calculate_poisson(g_h, lh) * cls.calculate_poisson(g_a, la)
-        prob_under_35_pct = round(min(100.0, max(0.0, p_under_35 * 100.0)), 1)
+        def _poisson_under_k(max_goals_incl: int) -> float:
+            acc = 0.0
+            for g_h in range(max_goals_incl + 1):
+                for g_a in range(max_goals_incl + 1 - g_h):
+                    acc += cls.calculate_poisson(g_h, lh) * cls.calculate_poisson(g_a, la)
+            return round(min(99.0, max(1.0, acc * 100.0)), 1)
+
+        prob_under_15_calc = _poisson_under_k(1)
+        prob_under_25_calc = _poisson_under_k(2)
+        prob_under_35_pct = _poisson_under_k(3)
+        prob_under_45_pct = _poisson_under_k(4)
+        prob_over_35_pct = round(min(99.0, max(1.0, 100.0 - prob_under_35_pct)), 1)
         prob_over_35_pct = round(min(100.0, max(0.0, 100.0 - prob_under_35_pct)), 1)
         prob_under_25_pct = round(min(100.0, max(0.0, float(pGoles.get("under", 0.0)))), 1)
         prob_under_15_pct = round(min(100.0, max(0.0, float(pGoles15.get("under", 0.0)))), 1)
@@ -15939,17 +15946,17 @@ class SportsAnalyticsEngine:
             stat_projection_label = f"Promedio: {tarjetas_esperadas:.1f} tarjetas"
             safety_margin_label = f"Promedian {tarjetas_esperadas:.1f} tarjetas (supera por +{round(tarjetas_esperadas - float(linea_t), 1)} la línea {linea_t})"
 
-        # Caso 3: GANADOR CON GOLES (2 selecciones máx.) en supremacía clara verificada o favorito sólido
-        elif (p_max_win >= 58.0 and diferencia_xg >= 0.50 and fav_xg >= 1.70 and pGoles15["over"] >= 72.0) or (p_max_win >= 63.0 and fav_xg >= 1.80) or (p_max_win >= 67.0):
-            conf_val = int(round(min(p_max_win, pGoles15["over"])))
-            mercado_sugerido = f"{fav_team} gana y Más de 1.5 goles"
+        # Caso 3: GANADOR DIRECTO (1 selección) en supremacía clara verificada o favorito sólido
+        elif (p_max_win >= 58.0 and diferencia_xg >= 0.50 and fav_xg >= 1.70) or (p_max_win >= 63.0 and fav_xg >= 1.80) or (p_max_win >= 67.0):
+            conf_val = int(round(p_max_win))
+            mercado_sugerido = f"Gana {fav_team}"
             prob_principal = f"{conf_val}%"
-            justificacion_quant = f"{fav_team} presenta superioridad ofensiva clara ({fav_xg} xG vs {opp_xg} xG; racha {racha_fav}). Combinar ganador y +1.5 goles ofrece alta efectividad."
-            num_selecciones = 2
+            justificacion_quant = f"{fav_team} presenta superioridad ofensiva clara ({fav_xg} xG vs {opp_xg} xG; racha {racha_fav})."
+            num_selecciones = 1
             tipo_mercado_code = "WINNER"
-            tipster_model_name = "Motor PredicXion IA • Supremacía xG + Goles"
+            tipster_model_name = "Victoria Directa"
             stat_projection_label = f"Goles esp.: {lh} vs {la} xG"
-            safety_margin_label = f"Ventaja de +{diferencia_xg} goles esperados y total de {suma_xg} goles"
+            safety_margin_label = f"Ventaja de +{diferencia_xg} goles esperados"
 
         # Caso 4: CÓRNERS BIDIRECCIONAL (Más de 8.5/9.5 en asedio de bandas vs Menos de 9.5/10.5 en control interior)
         elif corners_disponibles and es_asedio_bandas and corners_estimados >= 10.8:
@@ -15982,28 +15989,17 @@ class SportsAnalyticsEngine:
             stat_projection_label = f"Promedio: {corners_estimados:.1f} córners"
             safety_margin_label = f"Promedian {corners_estimados:.1f} córners ({round(float(linea_c_u) - corners_estimados, 1)} debajo del tope {linea_c_u})"
 
-        # Caso 5: DOBLE OPORTUNIDAD + GOLES (Más de 1.5 goles o Menos de 3.5 goles según ritmo xG)
-        elif p_do_fav >= 74.0 and pGoles15["over"] >= 75.5 and suma_xg >= 2.52 and diferencia_xg >= 0.28:
-            conf_val = int(round(min(p_do_fav, pGoles15["over"])))
-            mercado_sugerido = f"{fav_team} gana o empata y Más de 1.5 goles"
+        # Caso 5: DOBLE OPORTUNIDAD DIRECTA (1 selección única)
+        elif p_do_fav >= 74.0 and diferencia_xg >= 0.25:
+            conf_val = int(round(p_do_fav))
+            mercado_sugerido = f"{fav_team} gana o empata"
             prob_principal = f"{conf_val}%"
-            justificacion_quant = f"{fav_team} domina la estabilidad del cruce ({fav_xg} vs {opp_xg} xG) con un piso firme de {suma_xg} goles esperados. Cubre victoria o empate con goles."
-            num_selecciones = 2
+            justificacion_quant = f"{fav_team} muestra mayor solidez ({fav_xg} vs {opp_xg} xG) y la doble oportunidad ({do_code_fav}) protege ante un empate."
+            num_selecciones = 1
             tipo_mercado_code = "WINNER"
-            tipster_model_name = "Motor PredicXion IA • Doble Oportunidad + Over 1.5"
-            stat_projection_label = f"Estabilidad {do_code_fav}: {p_do_fav}%"
-            safety_margin_label = f"Cubre victoria o empate ({p_do_fav}%) con {suma_xg} goles esp."
-
-        elif p_do_fav >= 75.0 and prob_under_35_pct >= 74.0 and suma_xg <= 2.25 and diferencia_xg >= 0.22:
-            conf_val = int(round(min(p_do_fav, prob_under_35_pct)))
-            mercado_sugerido = f"{fav_team} gana o empata y Menos de 3.5 goles"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = f"{fav_team} impone control táctico ({fav_xg} vs {opp_xg} xG) en un duelo de ritmo contenido ({suma_xg} goles esperados). Cubre {do_code_fav} bajo el techo de 3.5 goles."
-            num_selecciones = 2
-            tipo_mercado_code = "WINNER"
-            tipster_model_name = "Motor PredicXion IA • Doble Oportunidad + Under 3.5"
-            stat_projection_label = f"Control {do_code_fav}: {p_do_fav}% · Under 3.5: {prob_under_35_pct}%"
-            safety_margin_label = f"Cubre {do_code_fav} y margen de {round(3.5 - suma_xg, 2)} goles bajo 3.5"
+            tipster_model_name = "Doble Oportunidad"
+            stat_projection_label = f"Probabilidad {do_code_fav}: {p_do_fav}%"
+            safety_margin_label = f"Cubre victoria o empate de {fav_team} ({p_do_fav}%)"
 
         # Caso 6: GOLES BIDIRECCIONAL (Más de 2.5 / Ambos Anotan / Menos de 2.5 o 3.5 / Más de 1.5)
         elif lh >= 1.30 and la >= 1.20 and suma_xg >= 2.80 and pGoles["over"] >= 55.0:
@@ -16091,36 +16087,31 @@ class SportsAnalyticsEngine:
                 n2_prob = f"{round(pGoles15['over'], 1)}%"
                 n2_icono = "⚽"
         else:
-            if suma_xg >= 2.48 and p_do_fav >= 73.0:
-                n2_mercado = f"{fav_team} gana o empata y Más de 1.5 goles"
-                n2_prob = f"{round(min(p_do_fav, pGoles15['over']), 1)}%"
-                n2_icono = "🛡️"
-            else:
-                n2_mercado = f"{fav_team} gana o empata ({do_code_fav})"
-                n2_prob = f"{p_do_fav}%"
-                n2_icono = "🛡️"
+            n2_mercado = f"{fav_team} gana o empata ({do_code_fav})"
+            n2_prob = f"{p_do_fav}%"
+            n2_icono = "🛡️"
 
-        # Nivel 3 (Jugada de Cuota Competitiva 1.65 - 2.20 - Cero Hándicap):
-        if p_max_win >= 60.0 and fav_xg >= 1.80:
-            n3_mercado = f"{fav_team} gana y Más de 1.5 goles"
-            n3_prob_val = round(min(p_max_win, pGoles15["over"]), 1)
-            n3_cuota = cls._calcular_cuota_rotativa_calibrada(n3_prob_val, 2, match_hash, "COMBO_WIN_GOALS")
+        # Nivel 3 (Selección única de valor):
+        if p_max_win >= 58.0 and fav_xg >= 1.65:
+            n3_mercado = f"Gana {fav_team}"
+            n3_prob_val = round(p_max_win, 1)
+            n3_cuota = cls._calcular_cuota_rotativa_calibrada(n3_prob_val, 1, match_hash, "WINNER")
             n3_icono = "🏆"
-        elif suma_xg <= 2.30:
-            n3_mercado = f"{fav_team} gana o empata y Menos de 3.5 goles"
-            n3_prob_val = round(min(p_do_fav, prob_under_35_pct), 1)
-            n3_cuota = cls._calcular_cuota_rotativa_calibrada(n3_prob_val, 2, match_hash, "COMBO_WIN_GOALS")
-            n3_icono = "🛡️"
-        elif suma_xg >= 2.95 and lh >= 1.30 and la >= 1.20:
+        elif suma_xg >= 2.75 and lh >= 1.25 and la >= 1.15:
             n3_mercado = "Más de 2.5 goles"
             n3_prob_val = round(pGoles["over"], 1)
             n3_cuota = cls._calcular_cuota_rotativa_calibrada(n3_prob_val, 1, match_hash, "GOALS_OVER_25")
             n3_icono = "⚽"
+        elif suma_xg <= 2.15:
+            n3_mercado = "Menos de 2.5 goles"
+            n3_prob_val = round(prob_under_25_calc, 1)
+            n3_cuota = cls._calcular_cuota_rotativa_calibrada(n3_prob_val, 1, match_hash, "GOALS_UNDER_25")
+            n3_icono = "🛡️"
         else:
-            n3_mercado = f"{fav_team} gana o empata y Más de 1.5 goles"
-            n3_prob_val = round(min(p_do_fav, pGoles15["over"]), 1)
-            n3_cuota = cls._calcular_cuota_rotativa_calibrada(n3_prob_val, 2, match_hash, "COMBO_WIN_GOALS")
-            n3_icono = "🏆"
+            n3_mercado = "Ambos equipos anotan: Sí" if pBtts["yes"] >= 58.0 else "Más de 1.5 goles"
+            n3_prob_val = round(pBtts["yes"] if pBtts["yes"] >= 58.0 else pGoles15["over"], 1)
+            n3_cuota = cls._calcular_cuota_rotativa_calibrada(n3_prob_val, 1, match_hash, "GOALS")
+            n3_icono = "⚽"
 
         # Nivel 4: Micromercado Especializado Bidireccional (solo si hay datos reales verificados)
         if tipo_mercado_code == "CORNERS" and corners_disponibles:
@@ -16184,10 +16175,10 @@ class SportsAnalyticsEngine:
                 "etiqueta": f"{n2_icono} Nivel 2 (Alternativa Táctica)",
                 "mercado": n2_mercado,
                 "probabilidad": n2_prob,
-                "rol": "Segunda opción cuantitativa de respaldo (1-2 selecciones)."
+                "rol": "Segunda opción recomendada para el partido."
             },
             "nivel_3_quirurgico": {
-                "etiqueta": f"{n3_icono} Nivel 3 (Valor +EV Sin Hándicap)",
+                "etiqueta": f"{n3_icono} Nivel 3 (Cuota Competitiva)",
                 "mercado": n3_mercado,
                 "cuota_justa": n3_cuota,
                 "rol": "Cuota competitiva rotativa (máx. 2.20)."
@@ -16795,7 +16786,14 @@ class SportsAnalyticsEngine:
             "over_1_5": {
                 "value": int(round(pGoles15["over"])), "valor": int(round(pGoles15["over"])),
                 "tipo_dato": goals_tipo_dato, "fuente": goals_fuente, "muestra_n": muestra_comb, "confianza": goals_conf,
-                "under_value": int(round(prob_under_15_pct)), "under_3_5": int(round(prob_under_35_pct)), "league_avg": l_avg["over_1_5"], "unit": "%", "recommended": rec_goals_line, "prob_pct": rec_goals_prob
+                "under_value": int(round(prob_under_15_calc)), "under_2_5": int(round(prob_under_25_calc)), "under_3_5": int(round(prob_under_35_pct)), "under_4_5": int(round(prob_under_45_pct)), "over_3_5": int(round(prob_over_35_pct)), "league_avg": l_avg["over_1_5"], "unit": "%", "recommended": rec_goals_line, "prob_pct": rec_goals_prob
+            },
+            "over_3_5": {
+                "value": int(round(prob_over_35_pct)), "valor": int(round(prob_over_35_pct)),
+                "under_value": int(round(prob_under_35_pct)),
+                "under_4_5": int(round(prob_under_45_pct)),
+                "tipo_dato": goals_tipo_dato, "fuente": goals_fuente, "muestra_n": muestra_comb, "confianza": goals_conf,
+                "unit": "%"
             },
             "btts": {
                 "value": int(round(pBtts["yes"])), "valor": int(round(pBtts["yes"])),
@@ -22515,12 +22513,33 @@ def get_team_logo(team_name, team_id=None, competition_code=None) -> dict:
                 out["competition_code"] = competition_code
             return out
 
-        # Fallback visual con iniciales si no existe URL en ninguna fuente
+        # Escudo vectorial SVG determinista con colores e iniciales si no existe URL externa
+        import urllib.parse as _urlparse
+        _palettes = [
+            ("#059669", "#064e3b", "#34d399"),
+            ("#2563eb", "#1e1b4b", "#60a5fa"),
+            ("#dc2626", "#7f1d1d", "#fca5a5"),
+            ("#d97706", "#78350f", "#fcd34d"),
+            ("#7c3aed", "#2e1065", "#c4b5fd"),
+            ("#0891b2", "#0f172a", "#67e8f9"),
+        ]
+        _h = sum(ord(ch) for ch in raw_name)
+        _c1, _c2, _cb = _palettes[_h % len(_palettes)]
+        _svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+            f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+            f'<stop offset="0%" stop-color="{_c1}"/><stop offset="100%" stop-color="{_c2}"/>'
+            f'</linearGradient></defs>'
+            f'<path d="M32 4 L56 12 V30 C56 46 44 56 32 60 C20 56 8 46 8 30 V12 Z" fill="url(#g)" stroke="{_cb}" stroke-width="3"/>'
+            f'<text x="32" y="39" text-anchor="middle" font-family="Arial,sans-serif" font-weight="900" font-size="20" fill="#ffffff">{initials[:3]}</text>'
+            f'</svg>'
+        )
+        _svg_uri = "data:image/svg+xml;utf8," + _urlparse.quote(_svg)
         now_iso = datetime.now(timezone.utc).isoformat()
         fallback_rec = {
             "team_name": raw_name,
-            "logo_url": None,
-            "source": "fallback_initials",
+            "logo_url": _svg_uri,
+            "source": "escudo_svg_local",
             "updated_at": now_iso,
         }
         team_logos[team_key] = fallback_rec
@@ -24206,14 +24225,46 @@ def create_app() -> Flask:
                         "consenso_triple_ia": analisis.get("consenso_dual_ia", {})
                     }
                     _attach_match_logos(item, loc, vis, competition_code=fix.get("codigo_liga", "OFL"))
+                    def _fr_num(v, fallback=0.0):
+                        if isinstance(v, dict):
+                            for k_fn in ("value", "valor", "val", "probabilidad", "prob_pct"):
+                                if v.get(k_fn) is not None:
+                                    try:
+                                        return float(v.get(k_fn))
+                                    except (TypeError, ValueError):
+                                        pass
+                            return float(fallback)
+                        try:
+                            return float(v if v is not None else fallback)
+                        except (TypeError, ValueError):
+                            return float(fallback)
+
+                    _kp = item.get("key_probabilities") or {}
+                    _pr = item.get("probabilidades") or {}
+                    _kp_o15 = _kp.get("over_1_5") or {}
+                    _kp_o25 = _kp.get("over_2_5") or {}
+                    _kp_o35 = _kp.get("over_3_5") or {}
+                    _o15_val = _fr_num(_kp_o15 or _pr.get("over_1_5"), 0.0)
+                    _o25_val = _fr_num(_kp_o25 or _pr.get("over_2_5"), 0.0)
+                    _o35_val = _fr_num(_kp_o35, round(max(1.0, _o25_val * 0.55), 1))
+                    _u15_val = float(_kp_o15.get("under_value") if isinstance(_kp_o15, dict) and _kp_o15.get("under_value") is not None else round(max(1.0, 100.0 - _o15_val), 1))
+                    _u25_val = float(_kp_o25.get("under_value") if isinstance(_kp_o25, dict) and _kp_o25.get("under_value") is not None else round(max(1.0, 100.0 - _o25_val), 1))
+                    _u35_val = float(_kp_o15.get("under_3_5") if isinstance(_kp_o15, dict) and _kp_o15.get("under_3_5") is not None else round(max(1.0, 100.0 - _o35_val), 1))
+                    _u45_val = float(_kp_o15.get("under_4_5") if isinstance(_kp_o15, dict) and _kp_o15.get("under_4_5") is not None else round(min(99.0, _u35_val + 12.0), 1))
                     item["filtros_rapidos"] = {
-                        "over_2_5": float((lambda v: v.get("val", v.get("probabilidad", 0)) if isinstance(v, dict) else (v or 0))((item.get("key_probabilities") or {}).get("over_2_5") or (item.get("probabilidades") or {}).get("over_2_5")) or 0),
-                        "btts": float((lambda v: v.get("val", v.get("probabilidad", 0)) if isinstance(v, dict) else (v or 0))((item.get("key_probabilities") or {}).get("btts") or (item.get("probabilidades") or {}).get("btts")) or 0),
+                        "over_1_5": _o15_val,
+                        "over_2_5": _o25_val,
+                        "over_3_5": _o35_val,
+                        "under_1_5": _u15_val,
+                        "under_2_5": _u25_val,
+                        "under_3_5": _u35_val,
+                        "under_4_5": _u45_val,
+                        "btts": _fr_num(_kp.get("btts") or _pr.get("btts"), 0.0),
                         "avg_corners": float(((item.get("metricas_unificadas") or {}).get("avg_corners") or {}).get("valor") or 0),
                         "avg_cards": float(((item.get("metricas_unificadas") or {}).get("avg_cards") or {}).get("valor") or 0),
                         "favorito_pct": float(max(
-                            float(((item.get("probabilidades") or {}).get("1X2") or {}).get("1") or 0),
-                            float(((item.get("probabilidades") or {}).get("1X2") or {}).get("2") or 0),
+                            float((_pr.get("1X2") or {}).get("1") or 0),
+                            float((_pr.get("1X2") or {}).get("2") or 0),
                         )),
                         "xg_total": round(float((item.get("parametros_xg") or {}).get("lambda_local") or 0) + float((item.get("parametros_xg") or {}).get("lambda_visitante") or 0), 2),
                     }
@@ -24306,6 +24357,20 @@ def create_app() -> Flask:
                 "top3_fecha_publicada": top3_fecha_pub,
                 "fecha_rotacion": rot_st.get("fecha_rotacion"),
                 "competiciones_deshabilitadas": sorted(list(get_disabled_competitions())),
+                "estado_competiciones": {
+                    "BSA": {
+                        "nombre": "Campeonato Brasileiro Série A",
+                        "activa": True,
+                        "partidos_disponibles": len(todos.get("Campeonato Brasileiro Série A", [])),
+                        "mensaje": "Partidos no disponibles • Temporada finalizada o sin fecha programada"
+                    },
+                    "UNL": {
+                        "nombre": "UEFA Nations League",
+                        "activa": is_competition_enabled("UNL", "UEFA Nations League"),
+                        "partidos_disponibles": len(todos.get("UEFA Nations League", [])),
+                        "mensaje": "Cuartos de final programados (marzo 2027)"
+                    }
+                },
                 "hay_partidos_hoy": hay_partidos_hoy,
                 "mensaje_jornada": mensaje_jornada,
                 "destacados": destacados,
@@ -26447,25 +26512,38 @@ def create_app() -> Flask:
                 probs = an.get("probabilidades") or {}
                 p1x2 = probs.get("1X2") or {}
                 mu = an.get("metricas_unificadas") or {}
-                meta = (an.get("key_probabilities") or {}).get("_meta") or {}
+                kp = an.get("key_probabilities") or {}
+                meta = kp.get("_meta") or {}
                 pp = an.get("pronostico_principal") or {}
+                ant = an.get("analisis_partidos_anteriores") or {}
                 px_empate = float(p1x2.get("X") or 26.0)
                 conf = float(pp.get("confidence_pct") or 55.0)
                 muestra_min = min(int(meta.get("muestra_local") or 0), int(meta.get("muestra_visitante") or 0))
                 score_est = round(conf - (px_empate * 0.45) + min(10.0, muestra_min * 2.0), 2)
+                loc_name = fx.get("local") or ""
+                vis_name = fx.get("visitante") or ""
+                l_info = get_team_logo(loc_name, competition_code=fx.get("codigo_liga"))
+                v_info = get_team_logo(vis_name, competition_code=fx.get("codigo_liga"))
                 return {
                     "id_partido": fx.get("id_partido"),
-                    "partido": f"{fx.get('local')} vs {fx.get('visitante')}",
+                    "partido": f"{loc_name} vs {vis_name}",
+                    "local": loc_name,
+                    "visitante": vis_name,
+                    "logo_local": l_info.get("logo_url"),
+                    "logo_visitante": v_info.get("logo_url"),
                     "liga": fx.get("liga"),
                     "fecha_local": resolve_match_local_date(fx)[1],
                     "pick_principal": pp.get("seleccion"),
                     "confianza_pct": conf,
                     "prob_1x2": p1x2,
-                    "over_2_5": probs.get("over_2_5"),
-                    "btts": probs.get("btts"),
+                    "over_1_5": (kp.get("over_1_5") or {}).get("value"),
+                    "over_2_5": (kp.get("over_2_5") or {}).get("value") if isinstance(kp.get("over_2_5"), dict) else probs.get("over_2_5"),
+                    "btts": (kp.get("btts") or {}).get("value") if isinstance(kp.get("btts"), dict) else probs.get("btts"),
                     "xg_total": round(float((an.get("parametros_xg") or {}).get("lambda_local") or 0) + float((an.get("parametros_xg") or {}).get("lambda_visitante") or 0), 2),
                     "avg_corners": (mu.get("avg_corners") or {}).get("valor"),
                     "avg_cards": (mu.get("avg_cards") or {}).get("valor"),
+                    "racha_local": (ant.get("local") or {}).get("racha") or "Sin datos",
+                    "racha_visitante": (ant.get("visitante") or {}).get("racha") or "Sin datos",
                     "muestra_minima": muestra_min,
                     "riesgo_empate_pct": px_empate,
                     "indice_estabilidad": score_est,
@@ -26474,12 +26552,18 @@ def create_app() -> Flask:
             cmp_a = _resumen_cmp(fx_a)
             cmp_b = _resumen_cmp(fx_b)
             ganador = cmp_a if cmp_a["indice_estabilidad"] >= cmp_b["indice_estabilidad"] else cmp_b
+            perdedor = cmp_b if ganador is cmp_a else cmp_a
+            mas_goles = cmp_a if float(cmp_a.get("xg_total") or 0) >= float(cmp_b.get("xg_total") or 0) else cmp_b
+            veredicto = (
+                f"Para jugar más seguro conviene {ganador['partido']} ({ganador['pick_principal']} con {ganador['confianza_pct']}% de confianza y {ganador['riesgo_empate_pct']}% de empate, frente a {perdedor['confianza_pct']}% en {perdedor['partido']}). "
+                f"Si buscas goles, {mas_goles['partido']} proyecta mayor ritmo ({mas_goles['xg_total']} goles esperados)."
+            )
             return jsonify({
                 "success": True,
                 "partido_a": cmp_a,
                 "partido_b": cmp_b,
                 "mas_estable": ganador["id_partido"],
-                "veredicto": f"{ganador['partido']} presenta mayor estabilidad cuantitativa (índice {ganador['indice_estabilidad']} vs {min(cmp_a['indice_estabilidad'], cmp_b['indice_estabilidad'])}, confianza {ganador['confianza_pct']}% y riesgo de empate {ganador['riesgo_empate_pct']}%).",
+                "veredicto": veredicto,
             }), 200
         except Exception as exc:
             logger.error("Error en /api/v1/partidos/comparar: %s", exc)
