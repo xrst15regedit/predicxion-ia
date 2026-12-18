@@ -2416,8 +2416,9 @@
                 const dobles = item.dobles_oportunidades || {};
                 const m = extraerMetricasOddsterPartido(item);
 
-                let mktAlt = n1.mercado || (dobles["1X"] >= dobles["X2"] ? `Gana ${loc} o Empata (1X)` : `Gana ${vis} o Empata (X2)`);
-                let probAlt = n1.probabilidad ? n1.probabilidad.replace('%', '') : Math.max(dobles["1X"] || 84, dobles["X2"] || 84);
+                let mktAlt = n1.mercado || (item.pronostico_principal && item.pronostico_principal.seleccion) || ((dobles["1X"] || 0) >= (dobles["X2"] || 0) ? `Gana ${loc} o Empata (1X)` : `Gana ${vis} o Empata (X2)`);
+                let rawProbAlt = n1.probabilidad ?? (item.pronostico_principal && item.pronostico_principal.probabilidad);
+                let probAlt = rawProbAlt != null ? String(rawProbAlt).replace('%', '') : Math.max(dobles["1X"] || 75, dobles["X2"] || 75);
                 let cuotaAlt = (Math.round(100.0 / Math.max(5, parseFloat(probAlt) || 84) * 100) / 100).toFixed(2);
                 let razonAlt = n1.rol || "Selección base calculada por probabilidad estadística y modelo xG.";
                 const hora = item.hora_utc || (item.fecha || "").split(" ")[1] || "14:00";
@@ -2432,7 +2433,7 @@
                                 </span>
                             </div>
                             <span class="text-[10px] font-mono text-slate-400 bg-cardDark px-2 py-0.5 rounded border border-cardBorder/60">
-                                ${(item.fecha || "").split(" ")[0]} • ${hora} UTC
+                                ${(item.fecha || "").split(" ")[0]} • ${hora} Hora Perú
                             </span>
                         </div>
 
@@ -2495,19 +2496,19 @@
                                 <div class="grid grid-cols-2 gap-2 text-[11px]">
                                     <div class="bg-baseDark/80 p-2 rounded-lg border border-cardBorder/60 flex items-center justify-between">
                                         <span class="text-slate-400">+1.5 goles:</span>
-                                        <strong class="text-[#00e676] font-mono">${m.over_1_5.val}% <span class="text-[9px] text-slate-500">(${m.over_1_5.avg}%)</span></strong>
+                                        <strong class="text-[#00e676] font-mono">${m?.over_1_5?.val ?? '--'}% <span class="text-[9px] text-slate-500">(${m?.over_1_5?.avg ?? '--'}%)</span></strong>
                                     </div>
                                     <div class="bg-baseDark/80 p-2 rounded-lg border border-cardBorder/60 flex items-center justify-between">
                                         <span class="text-slate-400">+2.5 goles:</span>
-                                        <strong class="text-amber-300 font-mono">${m.over_2_5.val}% <span class="text-[9px] text-slate-500">(${m.over_2_5.avg}%)</span></strong>
+                                        <strong class="text-amber-300 font-mono">${m?.over_2_5?.val ?? '--'}% <span class="text-[9px] text-slate-500">(${m?.over_2_5?.avg ?? '--'}%)</span></strong>
                                     </div>
                                     <div class="bg-baseDark/80 p-2 rounded-lg border border-cardBorder/60 flex items-center justify-between">
                                         <span class="text-slate-400">Ambos anotan:</span>
-                                        <strong class="text-cyan-300 font-mono">${m.btts.val}% <span class="text-[9px] text-slate-500">(${m.btts.avg}%)</span></strong>
+                                        <strong class="text-cyan-300 font-mono">${m?.btts?.val ?? '--'}% <span class="text-[9px] text-slate-500">(${m?.btts?.avg ?? '--'}%)</span></strong>
                                     </div>
                                     <div class="bg-baseDark/80 p-2 rounded-lg border border-cardBorder/60 flex items-center justify-between">
                                         <span class="text-slate-400">Prom. goles:</span>
-                                        <strong class="text-white font-mono">${m.avg_goals.val} <span class="text-[9px] text-slate-500">(${m.avg_goals.avg})</span></strong>
+                                        <strong class="text-white font-mono">${m?.avg_goals?.val ?? '--'} <span class="text-[9px] text-slate-500">(${m?.avg_goals?.avg ?? '--'})</span></strong>
                                     </div>
                                 </div>
                                 ` : `
@@ -3104,7 +3105,8 @@
             if (item.resumen_ligero || !item.pilares_cuantitativos) {
                 v.innerHTML = `<div class="p-8 text-center text-slate-300 text-xs"><i class="fa-solid fa-spinner fa-spin text-accentGreen text-xl mb-2"></i><p>Cargando análisis cuantitativo de ${esc(item.local)} vs ${esc(item.visitante)}...</p></div>`;
                 try {
-                    const rDet = await fetch(`${API_BASE}/api/v1/partido/${encodeURIComponent(matchId)}/detalle`, { headers: await authHeaders() });
+                    const qDet = `?local=${encodeURIComponent(item.local || '')}&visitante=${encodeURIComponent(item.visitante || '')}&fecha=${encodeURIComponent((item.fecha || '').slice(0, 10))}`;
+                    const rDet = await fetch(`${API_BASE}/api/v1/partido/${encodeURIComponent(matchId)}/detalle${qDet}`, { headers: await authHeaders() });
                     if (rDet.ok) {
                         const dJson = await rDet.json();
                         if (dJson && dJson.success && dJson.partido) {
@@ -3359,14 +3361,14 @@
                     <!-- 2. DESGLOSE 7 PILARES CUANTITATIVOS DETALLADOS -->
                     <div>
                         <h4 class="text-xs font-black uppercase text-slate-400 mb-2.5 tracking-wider flex items-center justify-between">
-                            <span class="flex items-center gap-1.5"><i class="fa-solid fa-layer-group text-cyan-400"></i> 2. Desglose de los 7 Pilares Cuantitativos</span>
+                            <span class="flex items-center gap-1.5"><i class="fa-solid fa-layer-group text-cyan-400"></i> 2. Desglose de los 6 Pilares Cuantitativos</span>
                             <span class="text-[10px] font-mono text-slate-400">Métricas Auditadas</span>
                         </h4>
                         <div class="grid sm:grid-cols-2 gap-3 text-xs">
                             <!-- Pilar 1: Gratis -->
                             <div class="bg-baseDark border border-cardBorder p-3 rounded-xl space-y-1.5">
                                 <span class="text-[10px] text-slate-400 uppercase font-black block flex items-center gap-1"><i class="fa-solid fa-fire text-amber-400"></i> Goles esperados (xG del modelo)</span>
-                                <div class="text-white font-medium">xG Proyectado: <strong class="text-accentGreen">${pil.pilar_1_volumen_ofensivo?.xg_proyectado_local}</strong> vs <strong class="text-accentGreen">${pil.pilar_1_volumen_ofensivo?.xg_proyectado_visitante}</strong></div>
+                                <div class="text-white font-medium">xG Proyectado: <strong class="text-accentGreen">${pil.pilar_1_volumen_ofensivo?.xg_proyectado_local ?? '--'}</strong> vs <strong class="text-accentGreen">${pil.pilar_1_volumen_ofensivo?.xg_proyectado_visitante ?? '--'}</strong></div>
                                 <div class="text-[11px] text-slate-300">Remates: <span class="font-mono text-cyan-300 font-bold">${pil.pilar_1_volumen_ofensivo?.tiros_a_puerta || ''}</span></div>
                                 <div class="text-[10px] text-slate-400 font-mono">${pil.pilar_1_volumen_ofensivo?.corners_proyectados || ''}</div>
                                 <div class="text-[10px] text-slate-400 italic pt-1 border-t border-cardBorder/40 leading-snug">Generación esperada en área rival y balance de peligro ofensivo.</div>
@@ -3375,9 +3377,9 @@
                             <!-- Pilar 2: Gratis con explicación pedagógica completa -->
                             <div class="bg-baseDark border border-cardBorder p-3 rounded-xl space-y-1.5">
                                 <span class="text-[10px] text-slate-400 uppercase font-black block flex items-center gap-1"><i class="fa-solid fa-shield text-cyan-400"></i> Perfil defensivo (modelo)</span>
-                                <div class="text-white font-medium">${pil.pilar_2_solidez_defensiva?.diagnostico}</div>
+                                <div class="text-white font-medium">${pil.pilar_2_solidez_defensiva?.diagnostico || 'Evaluando solidez defensiva...'}</div>
                                 <div class="text-[11px] text-slate-400">${pil.pilar_2_solidez_defensiva?.goles_encajados_ultimos3 || ''}</div>
-                                <div class="text-[10px] text-amber-400 font-mono font-bold">Regla Under: ${pil.pilar_2_solidez_defensiva?.regla_under}</div>
+                                <div class="text-[10px] text-amber-400 font-mono font-bold">Regla Under: ${pil.pilar_2_solidez_defensiva?.regla_under || '--'}</div>
                                 <div class="text-[10px] text-slate-300 pt-1 border-t border-cardBorder/40 leading-snug">
                                     <strong class="text-accentGreen">Explicación Regla Under:</strong> ${pil.pilar_2_solidez_defensiva?.explicacion_regla_under || 'Permite o prohíbe apostar a Menos goles evaluando la solvencia de ambas zagas.'}
                                 </div>
@@ -3386,7 +3388,7 @@
                             <!-- Pilar 3: Gratis -->
                             <div class="bg-baseDark border border-cardBorder p-3 rounded-xl space-y-1.5">
                                 <span class="text-[10px] text-slate-400 uppercase font-black block flex items-center gap-1"><i class="fa-solid fa-bolt text-yellow-400"></i> Tendencia (fuerza relativa)</span>
-                                <div class="text-slate-300">${pil.pilar_3_forma_momentum?.dinamica}</div>
+                                <div class="text-slate-300">${pil.pilar_3_forma_momentum?.dinamica || 'Calculando tendencia de forma...'}</div>
                                 <div class="text-[11px] text-accentGreen font-bold">${pil.pilar_3_forma_momentum?.tendencia || ''}</div>
                                 <div class="text-[10px] text-slate-400 italic pt-1 border-t border-cardBorder/40 leading-snug">Se basa en el rendimiento y puntos obtenidos en los últimos 5 partidos oficiales y la fuerza relativa de ambos equipos.</div>
                             </div>
@@ -3394,7 +3396,7 @@
                             <!-- Pilar 4: Gratis -->
                             <div class="bg-baseDark border border-cardBorder p-3 rounded-xl space-y-1.5">
                                 <span class="text-[10px] text-slate-400 uppercase font-black block flex items-center gap-1"><i class="fa-solid fa-handshake text-emerald-400"></i> Enfrentamientos directos</span>
-                                <div class="text-slate-300">${pil.pilar_4_historial_h2h?.friccion}</div>
+                                <div class="text-slate-300">${pil.pilar_4_historial_h2h?.friccion || 'Sin enfrentamientos recientes registrados.'}</div>
                                 <div class="text-[11px] text-cyan-300 font-medium">${pil.pilar_4_historial_h2h?.antecedente_directo || ''}</div>
                                 <div class="text-[10px] text-slate-400 italic pt-1 border-t border-cardBorder/40 leading-snug">Resultado de los enfrentamientos directos recientes.</div>
                             </div>
@@ -3402,7 +3404,7 @@
                             <!-- Pilar 5: Gratis -->
                             <div class="bg-baseDark border border-cardBorder p-3 rounded-xl space-y-1.5">
                                 <span class="text-[10px] text-slate-400 uppercase font-black block flex items-center gap-1"><i class="fa-solid fa-trophy text-purple-400"></i> Competición</span>
-                                <div class="text-slate-200 font-medium">${pil.pilar_5_contexto_competitivo?.exigencia}</div>
+                                <div class="text-slate-200 font-medium">${pil.pilar_5_contexto_competitivo?.exigencia || 'Partido oficial de temporada.'}</div>
                                 <div class="text-[11px] text-amber-300">${pil.pilar_5_contexto_competitivo?.novedades_plantilla || ''}</div>
                                 <div class="text-[10px] text-slate-400 italic pt-1 border-t border-cardBorder/40 leading-snug">Motivación clasificatoria, urgencia de sumar y novedades en alineación.</div>
                             </div>
@@ -3854,7 +3856,15 @@
             if (out) out.innerHTML = `<div class="text-xs text-slate-400 py-2"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Comparando métricas de ambos partidos...</div>`;
             let d;
             try {
-                const res = await fetch(`${API_BASE}/api/v1/partidos/comparar?id_a=${encodeURIComponent(idA)}&id_b=${encodeURIComponent(idB)}`);
+                const _allCmp = (typeof obtenerTodosPartidosJornadaUI === 'function') ? obtenerTodosPartidosJornadaUI() : [];
+                const _mA = _allCmp.find(x => String(x.id_partido) === String(idA)) || {};
+                const _mB = _allCmp.find(x => String(x.id_partido) === String(idB)) || {};
+                const _qsCmp = new URLSearchParams({
+                    id_a: idA, id_b: idB,
+                    local_a: _mA.local || '', vis_a: _mA.visitante || '', fecha_a: (_mA.fecha || '').slice(0, 10),
+                    local_b: _mB.local || '', vis_b: _mB.visitante || '', fecha_b: (_mB.fecha || '').slice(0, 10)
+                });
+                const res = await fetch(`${API_BASE}/api/v1/partidos/comparar?${_qsCmp.toString()}`);
                 d = await res.json();
             } catch (err) {
                 if (out) out.innerHTML = `<span class="text-rose-400 text-xs">Error de conexión al comparar partidos. Intenta nuevamente.</span>`;
@@ -5596,20 +5606,52 @@
         window.cerrarModalLegal = cerrarModalLegal;
         window.cambiarTabLegal = cambiarTabLegal;
 
-        // Detectar retorno desde pasarela Mercado Pago (?pago=aprobado)
+        // Detectar retorno desde pasarela Mercado Pago (?pago=aprobado&payment_id=...) y confirmar activación de Pase Pro
         (function verificarRetornoMercadoPago() {
             try {
                 const params = new URLSearchParams(window.location.search);
                 const estadoPago = params.get('pago');
+                const paymentId = params.get('payment_id') || params.get('collection_id') || '';
+                if (!estadoPago) return;
+                window.history.replaceState({}, document.title, window.location.pathname);
                 if (estadoPago === 'aprobado') {
-                    setTimeout(() => notificar('🎉 ¡Pago aprobado en Mercado Pago! Tu Membresía VIP se ha activado automáticamente.'), 800);
-                    window.history.replaceState({}, document.title, window.location.pathname);
+                    if (paymentId) {
+                        const intentarConfirmar = async (intentos = 0) => {
+                            try {
+                                const hdrs = await authHeaders();
+                                if (!hdrs || !hdrs.Authorization) {
+                                    if (intentos < 8) return setTimeout(() => intentarConfirmar(intentos + 1), 900);
+                                    notificar('🎉 Pago aprobado. Inicia sesión para ver tu Pase Pro activo.');
+                                    return;
+                                }
+                                const r = await fetch(`${API_BASE}/api/v1/payments/verify-return`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json', ...hdrs },
+                                    body: JSON.stringify({ payment_id: paymentId })
+                                });
+                                const d = await r.json();
+                                if (d && d.success && d.esVip) {
+                                    if (window.currentUserState) {
+                                        window.currentUserState.esVip = true;
+                                        window.currentUserState.plan = d.plan || 'pro';
+                                    }
+                                    notificar('🎉 ¡Pago verificado! Tu Pase Pro ya está activo en tu cuenta.');
+                                    if (typeof actualizarInterfazUsuario === 'function') actualizarInterfazUsuario();
+                                    return;
+                                }
+                                notificar('⏳ Pago recibido en Mercado Pago. Confirmando activación de tu Pase Pro...');
+                            } catch (err) {
+                                if (intentos < 3) setTimeout(() => intentarConfirmar(intentos + 1), 1500);
+                            }
+                        };
+                        setTimeout(() => intentarConfirmar(0), 600);
+                    } else {
+                        setTimeout(() => notificar('🎉 ¡Pago aprobado en Mercado Pago! Tu Pase Pro se activará en instantes.'), 800);
+                    }
                 } else if (estadoPago === 'pendiente') {
                     setTimeout(() => notificar('⏳ Tu pago en Mercado Pago está en proceso de confirmación.'), 800);
-                    window.history.replaceState({}, document.title, window.location.pathname);
                 } else if (estadoPago === 'fallido') {
                     setTimeout(() => notificar('⚠️ El pago no se completó. Puedes intentarlo nuevamente con Mercado Pago.'), 800);
-                    window.history.replaceState({}, document.title, window.location.pathname);
                 }
             } catch (e) {}
         })();
