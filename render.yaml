@@ -23,6 +23,8 @@ services:
         sync: false
       - key: TELEGRAM_CHANNEL_ID
         sync: false
+      - key: MP_ACCESS_TOKEN
+        sync: false
 # Programación diaria 22:00 America/Lima gestionada exclusivamente por
 # .github/workflows/predicxion_daily_sync.yml contra POST /api/v1/cron/daily-sync
 # (evita ejecuciones duplicadas simultáneas con Render Cron).
