@@ -10,7 +10,7 @@ services:
       - key: TZ
         value: "America/Lima"
       - key: DISABLED_COMPETITIONS
-        value: "UNL"
+        value: ""
       - key: ALLOW_SIMULATED_ACTA
         value: "false"
       - key: CRON_SECRET_TOKEN
