@@ -15953,17 +15953,43 @@ class SportsAnalyticsEngine:
             stat_projection_label = f"Promedio: {tarjetas_esperadas:.1f} tarjetas"
             safety_margin_label = f"Promedian {tarjetas_esperadas:.1f} tarjetas (supera por +{round(tarjetas_esperadas - float(linea_t), 1)} la línea {linea_t})"
 
-        # Caso 3: GANADOR DIRECTO (1 selección) en supremacía clara verificada o favorito sólido
+        # Caso 3: GANADOR DIRECTO (1 selección por defecto; 2 selecciones combinadas SOLO en superioridad clara)
         elif (p_max_win >= 58.0 and diferencia_xg >= 0.50 and fav_xg >= 1.70) or (p_max_win >= 63.0 and fav_xg >= 1.80) or (p_max_win >= 67.0):
-            conf_val = int(round(p_max_win))
-            mercado_sugerido = f"Gana {fav_team}"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = f"{fav_team} presenta superioridad ofensiva clara ({fav_xg} xG vs {opp_xg} xG; racha {racha_fav})."
-            num_selecciones = 1
-            tipo_mercado_code = "WINNER"
-            tipster_model_name = "Victoria Directa"
-            stat_projection_label = f"Goles esp.: {lh} vs {la} xG"
-            safety_margin_label = f"Ventaja de +{diferencia_xg} goles esperados"
+            _p_o15_c3 = float(probs.get("over_under_1_5", {}).get("over") or 0.0)
+            _p_o25_c3 = float(probs.get("over_under_2_5", {}).get("over") or 0.0)
+            if p_max_win >= 68.0 and diferencia_xg >= 0.85 and fav_xg >= 2.0 and _p_o15_c3 >= 76.0:
+                _linea_combo = "2.5" if (_p_o25_c3 >= 65.0 and (lh + la) >= 3.0) else "1.5"
+                _p_g_combo = _p_o25_c3 if _linea_combo == "2.5" else _p_o15_c3
+                _min_tot_g = 3 if _linea_combo == "2.5" else 2
+                _joint_p = 0.0
+                _exp_h = math.exp(-max(0.05, float(lh)))
+                _exp_a = math.exp(-max(0.05, float(la)))
+                _ph = [_exp_h * (max(0.05, float(lh)) ** k) / math.factorial(k) for k in range(11)]
+                _pa = [_exp_a * (max(0.05, float(la)) ** k) / math.factorial(k) for k in range(11)]
+                _fav_is_home = (fav_team == home)
+                for _ih in range(11):
+                    for _ia in range(11):
+                        if (_ih + _ia) >= _min_tot_g and ((_ih > _ia) if _fav_is_home else (_ia > _ih)):
+                            _joint_p += _ph[_ih] * _pa[_ia]
+                conf_val = int(round(max(50.0, min(88.0, _joint_p * 100.0))))
+                mercado_sugerido = f"Gana {fav_team} y Más de {_linea_combo} goles"
+                prob_principal = f"{conf_val}%"
+                justificacion_quant = f"Superioridad marcada de {fav_team} ({fav_xg} vs {opp_xg} xG; {round(p_max_win, 1)}% triunfo) en partido con alta proyección de goles."
+                num_selecciones = 2
+                tipo_mercado_code = "WINNER"
+                tipster_model_name = "Victoria y Goles (Superioridad Clara)"
+                stat_projection_label = f"Goles esp.: {lh} vs {la} xG"
+                safety_margin_label = f"Ventaja de +{diferencia_xg} goles esperados"
+            else:
+                conf_val = int(round(p_max_win))
+                mercado_sugerido = f"Gana {fav_team}"
+                prob_principal = f"{conf_val}%"
+                justificacion_quant = f"{fav_team} presenta superioridad ofensiva clara ({fav_xg} xG vs {opp_xg} xG; racha {racha_fav})."
+                num_selecciones = 1
+                tipo_mercado_code = "WINNER"
+                tipster_model_name = "Victoria Directa"
+                stat_projection_label = f"Goles esp.: {lh} vs {la} xG"
+                safety_margin_label = f"Ventaja de +{diferencia_xg} goles esperados"
 
         # Caso 4: CÓRNERS BIDIRECCIONAL (Más de 8.5/9.5 en asedio de bandas vs Menos de 9.5/10.5 en control interior)
         elif corners_disponibles and es_asedio_bandas and corners_estimados >= 10.8:
@@ -23816,13 +23842,11 @@ def create_app() -> Flask:
                 return jsonify({"success": False, "error": bloqueo}), 403
 
             if not MP_ACCESS_TOKEN:
+                logger.error("MP_ACCESS_TOKEN no configurado en el servidor.")
                 return jsonify({
-                    "success": True,
-                    "init_point": "https://www.mercadopago.com.pe",
-                    "preference_id": f"PREF-TEST-{int(time.time())}",
-                    "plan": plan_id_canon,
-                    "monto": amount
-                }), 200
+                    "success": False,
+                    "error": "La pasarela de Mercado Pago aún no está configurada en el servidor (falta MP_ACCESS_TOKEN)."
+                }), 503
 
             preference_payload = {
                 "items": [
@@ -23884,13 +23908,11 @@ def create_app() -> Flask:
                     "preference_id": data.get("id")
                 }), 200
             else:
-                logger.warning("MercadoPago REST retornó status %d. Activando pasarela de respaldo.", resp.status_code)
+                logger.error("MercadoPago REST retornó status %d: %s", resp.status_code, (resp.text or "")[:200])
                 return jsonify({
-                    "success": True,
-                    "init_point": "https://www.mercadopago.com.pe",
-                    "preference_id": f"PREF-FALLBACK-{int(time.time())}",
-                    "mensaje": "Pasarela oficial disponible."
-                }), 200
+                    "success": False,
+                    "error": f"Mercado Pago rechazó la creación del pago (HTTP {resp.status_code}). Intenta nuevamente en unos segundos."
+                }), 502
         except Exception as exc:
             return jsonify({"success": False, "error": str(exc)}), 500
 
@@ -24013,82 +24035,105 @@ def create_app() -> Flask:
         except Exception as e:
             return jsonify({"success": False, "error": str(e)}), 500
 
+    def _activar_pase_pro_desde_mp(payment_id_str: str, expected_user_id: str = None, origen: str = "webhook") -> dict:
+        """Valida el pago directamente contra la API oficial de Mercado Pago y activa Pase Pro de forma idempotente."""
+        if not MP_ACCESS_TOKEN:
+            return {"ok": False, "status": "pending_configuration", "error": "MP_ACCESS_TOKEN no configurado."}
+        headers = {"Authorization": f"Bearer {MP_ACCESS_TOKEN}"}
+        payment_url = f"https://api.mercadopago.com/v1/payments/{payment_id_str}"
+        resp = requests.get(payment_url, headers=headers, timeout=10)
+        if resp.status_code != 200:
+            return {"ok": False, "status": "pending_validation", "http_status": resp.status_code}
+        payment_data = resp.json()
+        status = payment_data.get("status")
+        ext_ref = str(payment_data.get("external_reference") or "").strip()
+        metadata = payment_data.get("metadata") or {}
+        tx_amount = float(payment_data.get("transaction_amount") or 0.0)
+
+        user_id = metadata.get("user_id") or (ext_ref.split("|")[0] if "|" in ext_ref else ext_ref)
+        if expected_user_id and user_id and str(user_id) != str(expected_user_id):
+            return {"ok": False, "status": "user_mismatch", "error": "El pago no pertenece a esta cuenta."}
+        if not user_id and expected_user_id:
+            user_id = expected_user_id
+
+        plan_id = metadata.get("plan_id") or (ext_ref.split("|")[1] if "|" in ext_ref else "")
+        if plan_id not in ("pro", "elite", "anual"):
+            if tx_amount >= 140.0:
+                plan_id = "anual"
+            elif tx_amount >= 30.0:
+                plan_id = "elite"
+            else:
+                plan_id = "pro"
+
+        if status == "approved" and db and user_id:
+            pago_ref = db.collection("pagos_mp").document(payment_id_str)
+            ya_existia = pago_ref.get().exists
+            ahora_utc = datetime.now(timezone.utc)
+            dias_vigencia = 365 if plan_id == "anual" else 30
+            expira_dt = ahora_utc + timedelta(days=dias_vigencia)
+            if not ya_existia:
+                pago_ref.set({
+                    "payment_id": payment_id_str,
+                    "usuario_id": user_id,
+                    "plan": plan_id,
+                    "monto": tx_amount,
+                    "estado": "APROBADO",
+                    "origen": origen,
+                    "fecha_utc": ahora_utc.isoformat()
+                })
+            # Garantizar que el documento del usuario tenga esVip=True siempre (idempotente)
+            db.collection("usuarios").document(user_id).set({
+                "esVip": True,
+                "plan": plan_id,
+                "suscripcion_activa": True,
+                "suscripcion_expira": expira_dt.isoformat(),
+                "ultimo_pago_id": payment_id_str,
+                "pago_estado": "approved",
+                "fecha_activacion": ahora_utc.isoformat()
+            }, merge=True)
+            logger.info("Membresía %s activada para usuario %s (origen=%s, ya_existia=%s).", plan_id, user_id, origen, ya_existia)
+            return {
+                "ok": True,
+                "status": "already_processed" if ya_existia else "processed",
+                "payment_status": status,
+                "plan": plan_id,
+                "esVip": True,
+                "suscripcion_expira": expira_dt.isoformat(),
+            }
+        return {"ok": False, "status": "processed", "payment_status": status, "plan": plan_id, "esVip": False}
+
     @app.route("/api/v1/payments/webhook", methods=["POST"])
     def mercadopago_webhook():
         """Recibe y valida notificaciones de pago directamente de Mercado Pago servidor a servidor con idempotencia."""
         try:
-            topic = request.args.get("topic") or request.args.get("type")
             payment_id = request.args.get("id") or request.args.get("data.id")
-
             if not payment_id and request.is_json:
                 body = request.get_json(silent=True) or {}
                 payment_id = (body.get("data") or {}).get("id") or body.get("id")
-                topic = topic or body.get("type") or body.get("topic")
-
             if not payment_id or not str(payment_id).strip():
                 return jsonify({"status": "ignored", "reason": "No payment id"}), 200
-
-            payment_id_str = str(payment_id).strip()
-            if not MP_ACCESS_TOKEN:
-                return jsonify({"status": "pending_configuration"}), 200
-
-            # Consultar estado real a la API oficial de Mercado Pago
-            headers = {"Authorization": f"Bearer {MP_ACCESS_TOKEN}"}
-            payment_url = f"https://api.mercadopago.com/v1/payments/{payment_id_str}"
-            resp = requests.get(payment_url, headers=headers, timeout=10)
-
-            if resp.status_code == 200:
-                payment_data = resp.json()
-                status = payment_data.get("status")
-                ext_ref = str(payment_data.get("external_reference") or "").strip()
-                metadata = payment_data.get("metadata") or {}
-                tx_amount = float(payment_data.get("transaction_amount") or 0.0)
-
-                user_id = metadata.get("user_id") or (ext_ref.split("|")[0] if "|" in ext_ref else ext_ref)
-                plan_id = metadata.get("plan_id") or (ext_ref.split("|")[1] if "|" in ext_ref else "")
-                if plan_id not in ("pro", "elite", "anual"):
-                    if tx_amount >= 140.0:
-                        plan_id = "anual"
-                    elif tx_amount >= 30.0:
-                        plan_id = "elite"
-                    else:
-                        plan_id = "pro"
-
-                if status == "approved" and db and user_id:
-                    pago_ref = db.collection("pagos_mp").document(payment_id_str)
-                    if pago_ref.get().exists:
-                        return jsonify({"status": "already_processed", "payment_status": status}), 200
-
-                    ahora_utc = datetime.now(timezone.utc)
-                    dias_vigencia = 365 if plan_id == "anual" else 30
-                    expira_dt = ahora_utc + timedelta(days=dias_vigencia)
-
-                    pago_ref.set({
-                        "payment_id": payment_id_str,
-                        "usuario_id": user_id,
-                        "plan": plan_id,
-                        "monto": tx_amount,
-                        "estado": "APROBADO",
-                        "fecha_utc": ahora_utc.isoformat()
-                    })
-
-                    user_ref = db.collection("usuarios").document(user_id)
-                    user_ref.set({
-                        "esVip": True,
-                        "plan": plan_id,
-                        "suscripcion_activa": True,
-                        "suscripcion_expira": expira_dt.isoformat(),
-                        "ultimo_pago_id": payment_id_str,
-                        "pago_estado": "approved",
-                        "fecha_activacion": ahora_utc.isoformat()
-                    }, merge=True)
-                    logger.info("Membresía %s activada exitosamente para usuario %s vía webhook MP.", plan_id, user_id)
-
-                return jsonify({"status": "processed", "payment_status": status, "plan": plan_id}), 200
-            return jsonify({"status": "pending_validation"}), 200
+            res_mp = _activar_pase_pro_desde_mp(str(payment_id).strip(), origen="webhook")
+            return jsonify(res_mp), 200
         except Exception as e:
             logger.error("Error en mercadopago_webhook: %s", e)
             return jsonify({"status": "error", "error": str(e)}), 500
+
+    @app.route("/api/v1/payments/verify-return", methods=["POST"])
+    @require_auth
+    def verify_mercadopago_return():
+        """Respaldo inmediato al volver desde Mercado Pago (?pago=aprobado&payment_id=...) para activar Pase Pro sin esperar al webhook."""
+        try:
+            body = request.get_json(silent=True) or {}
+            payment_id = str(body.get("payment_id") or body.get("collection_id") or "").strip()
+            if not payment_id:
+                return jsonify({"success": False, "error": "Falta payment_id para verificar el pago."}), 400
+            res_mp = _activar_pase_pro_desde_mp(payment_id, expected_user_id=getattr(g, "user_id", None), origen="return_url")
+            if res_mp.get("ok") and res_mp.get("esVip"):
+                return jsonify({"success": True, **res_mp}), 200
+            return jsonify({"success": False, **res_mp}), 200
+        except Exception as e:
+            logger.error("Error en verify_mercadopago_return: %s", e)
+            return jsonify({"success": False, "error": str(e)}), 500
 
     # Pagos Manuales Deshabilitados (Pasarela Exclusiva: Mercado Pago Oficial)
     @app.route("/api/v1/payments/manual-submit", methods=["POST"])
@@ -26626,9 +26671,36 @@ def create_app() -> Flask:
             if id_a == id_b:
                 return jsonify({"success": False, "error": "Elige dos partidos distintos para comparar."}), 400
 
-            pool = globals().get("ALL_FIXTURES_POOL") or []
-            fx_a = next((f for f in pool if str(f.get("id_partido")) == id_a), None)
-            fx_b = next((f for f in pool if str(f.get("id_partido")) == id_b), None)
+            def _find_fix(mid, loc_hint="", vis_hint="", fecha_hint=""):
+                mid_s = str(mid or "").strip()
+                pools = [globals().get("ALL_FIXTURES_POOL") or []]
+                for _flist in (_FIXTURES_BY_DATE_INDEX or {}).values():
+                    pools.append(_flist)
+                # 1. Exact ID match
+                for _p in pools:
+                    for f in _p:
+                        if str(f.get("id_partido") or "") == mid_s:
+                            return f
+                # 2. Canonical team names + optional date fallback (resuelve cambios de ID tras live sync)
+                if loc_hint and vis_hint:
+                    lk = canonical_team_name(loc_hint)
+                    vk = canonical_team_name(vis_hint)
+                    f_h = str(fecha_hint or "")[:10]
+                    best_f = None
+                    for _p in pools:
+                        for f in _p:
+                            if canonical_team_name(f.get("local") or "") == lk and canonical_team_name(f.get("visitante") or "") == vk:
+                                _, f_loc = resolve_match_local_date(f)
+                                if not f_h or f_loc == f_h:
+                                    return f
+                                best_f = best_f or f
+                    if best_f:
+                        return best_f
+                return None
+
+            ensure_fixtures_date_index()
+            fx_a = _find_fix(id_a, request.args.get("local_a", ""), request.args.get("vis_a", ""), request.args.get("fecha_a", ""))
+            fx_b = _find_fix(id_b, request.args.get("local_b", ""), request.args.get("vis_b", ""), request.args.get("fecha_b", ""))
             if not fx_a or not fx_b:
                 return jsonify({"success": False, "error": "Uno o ambos partidos no están disponibles en el calendario."}), 404
 
@@ -26834,6 +26906,29 @@ def create_app() -> Flask:
                 target_fix = f
                 break
         if not target_fix:
+            for _flist in (_FIXTURES_BY_DATE_INDEX or {}).values():
+                for f in _flist:
+                    if str(f.get("id_partido") or "") == mid_str:
+                        target_fix = f
+                        break
+                if target_fix:
+                    break
+        if not target_fix:
+            loc_q = str(request.args.get("local") or "").strip()
+            vis_q = str(request.args.get("visitante") or "").strip()
+            fecha_q = str(request.args.get("fecha") or "").strip()[:10]
+            if loc_q and vis_q:
+                lk = canonical_team_name(loc_q)
+                vk = canonical_team_name(vis_q)
+                for f in (ALL_FIXTURES_POOL or []):
+                    if canonical_team_name(f.get("local") or "") == lk and canonical_team_name(f.get("visitante") or "") == vk:
+                        _, f_loc = resolve_match_local_date(f)
+                        if not fecha_q or f_loc == fecha_q:
+                            target_fix = f
+                            break
+                        if not target_fix:
+                            target_fix = f
+        if not target_fix:
             return jsonify({"success": False, "error": "Partido no encontrado en el calendario activo."}), 404
         loc = str(target_fix.get("local") or "").strip()
         vis = str(target_fix.get("visitante") or "").strip()
@@ -26889,6 +26984,68 @@ def create_app() -> Flask:
         """Auditoría integral verificable de un partido: fecha, liga, duplicados, métricas, cuotas y consistencia."""
         res_aud = auditar_partido_completo(match_id)
         return jsonify(res_aud), (200 if res_aud.get("success") else 404)
+
+    @app.route("/api/v1/admin/top3/refresh-if-changed", methods=["POST"])
+    def refresh_top3_only_if_pick_changed():
+        """Actualización excepcional bajo demanda: actualiza un partido del Top 3 SOLO si su pick principal cambió y reenvía a Telegram."""
+        try:
+            token_hdr = (request.headers.get("X-Cron-Token") or "").strip()
+            cron_secret = os.getenv("CRON_SECRET_TOKEN", "").strip()
+            if not cron_secret or token_hdr != cron_secret:
+                return jsonify({"success": False, "error": "No autorizado (requiere X-Cron-Token válido)."}), 403
+            body = request.get_json(silent=True) or {}
+            target_date = str(body.get("fecha") or get_fecha_publicada_para_cartelera()).strip()[:10]
+            enviar_tg = bool(body.get("enviar_telegram", True))
+            ensure_fixtures_date_index()
+            picks_actuales = list(Top3RotationManager.get_published_picks_for_date(target_date) or [])
+            if not picks_actuales:
+                return jsonify({"success": False, "error": f"No hay Top 3 publicado para {target_date}."}), 404
+            cambios = []
+            picks_nuevos = []
+            pool_day = list(_FIXTURES_BY_DATE_INDEX.get(target_date, [])) or list(ALL_FIXTURES_POOL or [])
+            for p in picks_actuales:
+                lk = canonical_team_name(p.get("local") or "")
+                vk = canonical_team_name(p.get("visitante") or "")
+                fx_match = next((f for f in pool_day if canonical_team_name(f.get("local") or "") == lk and canonical_team_name(f.get("visitante") or "") == vk), None)
+                if not fx_match:
+                    picks_nuevos.append(p)
+                    continue
+                an = analytics.generate_institutional_analysis(fx_match)
+                pp = an.get("pronostico_principal") or {}
+                nuevo_sel = str(pp.get("seleccion") or "").strip()
+                viejo_sel = str(p.get("mercado") or p.get("seleccion") or "").strip()
+                if nuevo_sel and nuevo_sel != "Datos insuficientes" and nuevo_sel != viejo_sel:
+                    p_upd = dict(p)
+                    p_upd["mercado"] = nuevo_sel
+                    p_upd["seleccion"] = nuevo_sel
+                    p_upd["probabilidad"] = pp.get("probabilidad") or p.get("probabilidad")
+                    p_upd["confidence_pct"] = pp.get("confidence_pct") or p.get("confidence_pct")
+                    p_upd["cuota"] = pp.get("cuota_justa_modelo") or p.get("cuota")
+                    p_upd["num_selecciones"] = pp.get("num_selecciones", 1)
+                    picks_nuevos.append(p_upd)
+                    cambios.append({"partido": f"{p.get('local')} vs {p.get('visitante')}", "antes": viejo_sel, "ahora": nuevo_sel})
+                else:
+                    picks_nuevos.append(p)
+            tg_ok = False
+            if cambios:
+                Top3RotationManager._STATE["picks"] = picks_nuevos
+                Top3RotationManager._save_persisted_state(Top3RotationManager._STATE)
+                if enviar_tg and "_enviar_top3_telegram_formateado" in globals():
+                    try:
+                        tg_ok = bool(_enviar_top3_telegram_formateado(picks_nuevos, target_date))
+                    except Exception as tg_err:
+                        logger.warning("Aviso reenviando Top 3 actualizado a Telegram: %s", tg_err)
+            return jsonify({
+                "success": True,
+                "fecha": target_date,
+                "hubo_cambios": len(cambios) > 0,
+                "cambios": cambios,
+                "telegram_reenviado": tg_ok,
+                "top3": picks_nuevos,
+            }), 200
+        except Exception as exc:
+            logger.error("Error en refresh_top3_only_if_pick_changed: %s", exc)
+            return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/v1/sync/status", methods=["GET"])
     def get_sync_status_endpoint():
