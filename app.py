@@ -330,6 +330,13 @@ _EARLY_TEAM_ALIASES = {
     "tsg 1899 hoffenheim": "hoffenheim",
     "1 fc union berlin": "union berlin",
     "sv elversberg": "elversberg",
+    "sv 07 elversberg": "elversberg",
+    "sc paderborn 07": "paderborn",
+    "sc paderborn": "paderborn",
+    "1. fc koln": "colonia",
+    "1. fc köln": "colonia",
+    "fc koln": "colonia",
+    "1. fc union berlin": "union berlin",
     "sc paderborn 07": "paderborn",
     # Italia
     "inter": "inter milan",
@@ -18186,7 +18193,10 @@ def get_active_calendar_window():
         op_date = dt_op.strftime("%Y-%m-%d")
 
     # Ventana dinámica (America/Lima): nunca corta el 30/12 ni el 31/12; cubre mínimo +90 días y al menos hasta 2027-03-04
-    dyn_end = max((dt_op + timedelta(days=90)).strftime("%Y-%m-%d"), "2027-03-04")
+    if op_date >= "2026-12-10":
+        dyn_end = max((dt_op + timedelta(days=105)).strftime("%Y-%m-%d"), "2027-03-31")
+    else:
+        dyn_end = max((dt_op + timedelta(days=90)).strftime("%Y-%m-%d"), "2027-03-04")
     if dyn_end > "2027-05-31":
         dyn_end = "2027-05-31"
 
@@ -24251,6 +24261,92 @@ def create_app() -> Flask:
                     _u25_val = float(_kp_o25.get("under_value") if isinstance(_kp_o25, dict) and _kp_o25.get("under_value") is not None else round(max(1.0, 100.0 - _o25_val), 1))
                     _u35_val = float(_kp_o15.get("under_3_5") if isinstance(_kp_o15, dict) and _kp_o15.get("under_3_5") is not None else round(max(1.0, 100.0 - _o35_val), 1))
                     _u45_val = float(_kp_o15.get("under_4_5") if isinstance(_kp_o15, dict) and _kp_o15.get("under_4_5") is not None else round(min(99.0, _u35_val + 12.0), 1))
+                    _xg_tot = round(float((item.get("parametros_xg") or {}).get("lambda_local") or 0) + float((item.get("parametros_xg") or {}).get("lambda_visitante") or 0), 2)
+                    _btts_yes = _fr_num(_kp.get("btts") or _pr.get("btts"), 0.0)
+                    _btts_no = round(max(1.0, min(99.0, 100.0 - _btts_yes)), 1)
+                    if _btts_yes >= 52.0:
+                        _btts_linea, _btts_prob = "Ambos Anotan: Sí", round(_btts_yes, 1)
+                    else:
+                        _btts_linea, _btts_prob = "Ambos Anotan: No", _btts_no
+
+                    # Selección automática de la mejor línea de Goles (+1.5, +2.5, +3.5, -1.5, -2.5, -3.5, -4.5)
+                    if _xg_tot >= 3.25 and _o35_val >= 50.0:
+                        _goles_linea, _goles_prob = "Más de 3.5 goles", round(_o35_val, 1)
+                    elif _xg_tot >= 2.65 and _o25_val >= 54.0:
+                        _goles_linea, _goles_prob = "Más de 2.5 goles", round(_o25_val, 1)
+                    elif _xg_tot <= 1.65 and _u15_val >= 48.0:
+                        _goles_linea, _goles_prob = "Menos de 1.5 goles", round(_u15_val, 1)
+                    elif _xg_tot <= 2.15 and _u25_val >= 58.0:
+                        _goles_linea, _goles_prob = "Menos de 2.5 goles", round(_u25_val, 1)
+                    elif _xg_tot <= 2.45 and _u35_val >= 74.0:
+                        _goles_linea, _goles_prob = "Menos de 3.5 goles", round(_u35_val, 1)
+                    elif _o15_val >= 70.0:
+                        _goles_linea, _goles_prob = "Más de 1.5 goles", round(_o15_val, 1)
+                    else:
+                        _goles_linea, _goles_prob = "Menos de 4.5 goles", round(_u45_val, 1)
+
+                    def _pois_over(lam, line_val):
+                        if lam <= 0:
+                            return 0.0
+                        k_max = int(math.floor(line_val))
+                        cdf = sum(SportsAnalyticsEngine.calculate_poisson(k, lam) for k in range(k_max + 1))
+                        return round(min(99.0, max(1.0, (1.0 - cdf) * 100.0)), 1)
+
+                    def _pois_under(lam, line_val):
+                        if lam <= 0:
+                            return 0.0
+                        k_max = int(math.floor(line_val))
+                        cdf = sum(SportsAnalyticsEngine.calculate_poisson(k, lam) for k in range(k_max + 1))
+                        return round(min(99.0, max(1.0, cdf * 100.0)), 1)
+
+                    _avg_c = float(((item.get("metricas_unificadas") or {}).get("avg_corners") or {}).get("valor") or 0)
+                    if _avg_c > 0:
+                        if _avg_c >= 11.2:
+                            _c_linea, _c_prob = "Más de 10.5 córners", _pois_over(_avg_c, 10.5)
+                        elif _avg_c >= 10.3:
+                            _c_linea, _c_prob = "Más de 9.5 córners", _pois_over(_avg_c, 9.5)
+                        elif _avg_c >= 9.4:
+                            _c_linea, _c_prob = "Más de 8.5 córners", _pois_over(_avg_c, 8.5)
+                        elif _avg_c >= 8.7:
+                            _c_linea, _c_prob = "Más de 7.5 córners", _pois_over(_avg_c, 7.5)
+                        elif _avg_c >= 8.0:
+                            _c_linea, _c_prob = "Más de 6.5 córners", _pois_over(_avg_c, 6.5)
+                        elif _avg_c <= 6.2:
+                            _c_linea, _c_prob = "Menos de 6.5 córners", _pois_under(_avg_c, 6.5)
+                        elif _avg_c <= 7.0:
+                            _c_linea, _c_prob = "Menos de 7.5 córners", _pois_under(_avg_c, 7.5)
+                        elif _avg_c <= 7.7:
+                            _c_linea, _c_prob = "Menos de 8.5 córners", _pois_under(_avg_c, 8.5)
+                        elif _avg_c <= 8.4:
+                            _c_linea, _c_prob = "Menos de 9.5 córners", _pois_under(_avg_c, 9.5)
+                        else:
+                            _c_linea, _c_prob = "Menos de 10.5 córners", _pois_under(_avg_c, 10.5)
+                    else:
+                        _c_linea, _c_prob = "Sin base de córners", 0.0
+
+                    _avg_t = float(((item.get("metricas_unificadas") or {}).get("avg_cards") or {}).get("valor") or 0)
+                    if _avg_t > 0:
+                        if _avg_t >= 5.7:
+                            _t_linea, _t_prob = "Más de 5.5 tarjetas", _pois_over(_avg_t, 5.5)
+                        elif _avg_t >= 4.8:
+                            _t_linea, _t_prob = "Más de 4.5 tarjetas", _pois_over(_avg_t, 4.5)
+                        elif _avg_t >= 4.0:
+                            _t_linea, _t_prob = "Más de 3.5 tarjetas", _pois_over(_avg_t, 3.5)
+                        elif _avg_t <= 3.1:
+                            _t_linea, _t_prob = "Menos de 3.5 tarjetas", _pois_under(_avg_t, 3.5)
+                        elif _avg_t <= 3.7:
+                            _t_linea, _t_prob = "Menos de 4.5 tarjetas", _pois_under(_avg_t, 4.5)
+                        else:
+                            _t_linea, _t_prob = "Menos de 5.5 tarjetas", _pois_under(_avg_t, 5.5)
+                    else:
+                        _t_linea, _t_prob = "Sin base de tarjetas", 0.0
+
+                    _p1 = float((_pr.get("1X2") or {}).get("1") or 0)
+                    _p2 = float((_pr.get("1X2") or {}).get("2") or 0)
+                    _fav_pct = max(_p1, _p2)
+                    _fav_nom = loc if _p1 >= _p2 else vis
+                    _fav_linea = f"Gana {_fav_nom}"
+
                     item["filtros_rapidos"] = {
                         "over_1_5": _o15_val,
                         "over_2_5": _o25_val,
@@ -24259,14 +24355,21 @@ def create_app() -> Flask:
                         "under_2_5": _u25_val,
                         "under_3_5": _u35_val,
                         "under_4_5": _u45_val,
-                        "btts": _fr_num(_kp.get("btts") or _pr.get("btts"), 0.0),
-                        "avg_corners": float(((item.get("metricas_unificadas") or {}).get("avg_corners") or {}).get("valor") or 0),
-                        "avg_cards": float(((item.get("metricas_unificadas") or {}).get("avg_cards") or {}).get("valor") or 0),
-                        "favorito_pct": float(max(
-                            float((_pr.get("1X2") or {}).get("1") or 0),
-                            float((_pr.get("1X2") or {}).get("2") or 0),
-                        )),
-                        "xg_total": round(float((item.get("parametros_xg") or {}).get("lambda_local") or 0) + float((item.get("parametros_xg") or {}).get("lambda_visitante") or 0), 2),
+                        "goles_linea": _goles_linea,
+                        "goles_prob": _goles_prob,
+                        "btts": _btts_yes,
+                        "btts_no": _btts_no,
+                        "btts_linea": _btts_linea,
+                        "btts_prob": _btts_prob,
+                        "avg_corners": _avg_c,
+                        "corners_linea": _c_linea,
+                        "corners_prob": _c_prob,
+                        "avg_cards": _avg_t,
+                        "cards_linea": _t_linea,
+                        "cards_prob": _t_prob,
+                        "favorito_pct": _fav_pct,
+                        "favorito_linea": _fav_linea,
+                        "xg_total": _xg_tot,
                     }
                     if es_modo_resumen:
                         item_ligero = {
@@ -26400,6 +26503,16 @@ def create_app() -> Flask:
             peor = min(evaluadas, key=lambda x: x["probabilidad"])
             fecha_pub = get_fecha_publicada_para_cartelera()
             candidatos_dia = list(_FIXTURES_BY_DATE_INDEX.get(fecha_pub, []))
+            if not candidatos_dia:
+                for _dk in sorted(_FIXTURES_BY_DATE_INDEX.keys()):
+                    if _dk >= fecha_pub and _FIXTURES_BY_DATE_INDEX.get(_dk):
+                        candidatos_dia = list(_FIXTURES_BY_DATE_INDEX[_dk])
+                        break
+            if not candidatos_dia:
+                for _dk in sorted(_FIXTURES_BY_DATE_INDEX.keys()):
+                    if _FIXTURES_BY_DATE_INDEX.get(_dk):
+                        candidatos_dia = list(_FIXTURES_BY_DATE_INDEX[_dk])
+                        break
             ids_usados = {ev["id_partido"] for ev in evaluadas}
             sugerencia = None
             mejor_cand = None
@@ -26448,6 +26561,18 @@ def create_app() -> Flask:
             fecha_pub = get_fecha_publicada_para_cartelera()
             ensure_fixtures_date_index()
             matches = list(_FIXTURES_BY_DATE_INDEX.get(fecha_pub, []))
+            if len(matches) < 3:
+                for _dk in sorted(_FIXTURES_BY_DATE_INDEX.keys()):
+                    if _dk >= fecha_pub and len(_FIXTURES_BY_DATE_INDEX.get(_dk) or []) >= 3:
+                        fecha_pub = _dk
+                        matches = list(_FIXTURES_BY_DATE_INDEX[_dk])
+                        break
+            if not matches:
+                for _dk in sorted(_FIXTURES_BY_DATE_INDEX.keys()):
+                    if _FIXTURES_BY_DATE_INDEX.get(_dk):
+                        fecha_pub = _dk
+                        matches = list(_FIXTURES_BY_DATE_INDEX[_dk])
+                        break
 
             candidatos = []
             for fx in matches:
@@ -26579,8 +26704,34 @@ def create_app() -> Flask:
             picks = Top3RotationManager.get_published_picks_for_date(fecha_pub)
             if not picks:
                 matches_d = list(_FIXTURES_BY_DATE_INDEX.get(fecha_pub, []))
+                if not matches_d:
+                    for _dk in sorted(_FIXTURES_BY_DATE_INDEX.keys()):
+                        if _dk >= fecha_pub and _FIXTURES_BY_DATE_INDEX.get(_dk):
+                            fecha_pub = _dk
+                            matches_d = list(_FIXTURES_BY_DATE_INDEX[_dk])
+                            break
+                if not matches_d:
+                    for _dk in sorted(_FIXTURES_BY_DATE_INDEX.keys()):
+                        if _FIXTURES_BY_DATE_INDEX.get(_dk):
+                            fecha_pub = _dk
+                            matches_d = list(_FIXTURES_BY_DATE_INDEX[_dk])
+                            break
                 if "_seleccionar_top3_verificado" in globals() and matches_d:
                     picks = _seleccionar_top3_verificado(matches_d, fecha_pub, limit=3)
+                if not picks and matches_d:
+                    picks = [
+                        {
+                            "partido": ev["partido"],
+                            "liga": ev["liga"],
+                            "seleccion": ev["mercado"],
+                            "probabilidad": f"{ev['probabilidad']}%",
+                        }
+                        for ev in sorted(
+                            (_evaluar_seleccion_parlay(fx, "PRINCIPAL") for fx in matches_d[:6]),
+                            key=lambda x: x["probabilidad"],
+                            reverse=True,
+                        )[:3]
+                    ]
 
             if not picks:
                 return jsonify({"success": False, "error": f"No hay picks del Top 3 para narrar el {fecha_pub}."}), 404
