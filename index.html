@@ -217,6 +217,7 @@
                     </button>
                     <button onclick="navegarPestanaPrincipal('parlays')" id="nav-tab-parlays" class="nav-tab-main px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 border border-cardBorder bg-cardDark text-slate-300 hover:text-white">
                         <i class="fa-solid fa-layer-group text-amber-400"></i> <span>Parlays IA</span>
+                        <span id="lock-parlays-nav" class="text-amber-400 text-[10px]"><i class="fa-solid fa-lock"></i></span>
                     </button>
                     <button onclick="navegarPestanaPrincipal('analisis')" id="nav-tab-analisis" class="nav-tab-main px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 border border-cardBorder bg-cardDark text-slate-300 hover:text-white">
                         <i class="fa-solid fa-dice text-cyan-400"></i> <span>Simulación</span>
@@ -744,9 +745,9 @@
     </div>
 
     <!-- MODAL VIP EXCLUSIVO MERCADO PAGO (PASE PRO ÚNICO TODO INCLUIDO - 15% OFF LANZAMIENTO) -->
-    <div id="modal-vip" role="dialog" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4 overflow-y-auto">
+    <div id="modal-vip" role="dialog" onclick="if(event.target===this)cerrarVipModal()" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4 overflow-y-auto">
         <div class="bg-cardDark border border-emerald-500/40 w-full max-w-2xl rounded-3xl p-6 relative my-auto shadow-2xl">
-            <button onclick="cerrarVipModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            <button onclick="cerrarVipModal()" aria-label="Cerrar modal" class="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/80 transition cursor-pointer"><i class="fa-solid fa-xmark text-base"></i></button>
             <div class="text-center mb-5">
                 <span class="bg-emerald-500/20 text-accentGreen border border-emerald-500/40 text-[10px] font-black uppercase px-3 py-1 rounded-full">🔥 OFERTA DE LANZAMIENTO • 15% OFF POR TIEMPO LIMITADO</span>
                 <h3 class="font-outfit font-black text-2xl text-white mt-2">Planes y Membresía Pro</h3>
@@ -810,7 +811,7 @@
                     </div>
 
                     <label class="flex items-start gap-2 text-left text-[10px] text-slate-300 bg-cardDark/80 p-2.5 rounded-xl border border-cardBorder cursor-pointer select-none">
-                        <input type="checkbox" id="chk-terminos-vip" checked class="mt-0.5 accent-emerald-400 rounded cursor-pointer">
+                        <input type="checkbox" id="chk-terminos-vip" class="mt-0.5 accent-emerald-400 rounded cursor-pointer">
                         <span>Confirmo que soy <strong>mayor de 18 años</strong> y acepto los <button type="button" onclick="abrirModalLegal('terminos')" class="text-accentGreen underline hover:text-emerald-300">Términos y Condiciones</button> y la <button type="button" onclick="abrirModalLegal('privacidad')" class="text-accentGreen underline hover:text-emerald-300">Política de Privacidad (Ley N° 29733)</button>. Entiendo que PredicXion IA es un software de análisis estadístico informativo y no garantiza resultados ni ganancias.</span>
                     </label>
 
@@ -891,6 +892,31 @@
         }
         function abrirVipModal() { abrirModalPlanes(); }
         function cerrarVipModal() { document.getElementById('modal-vip').classList.add('hidden'); }
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape') {
+                const mv = document.getElementById('modal-vip');
+                if (mv && !mv.classList.contains('hidden')) cerrarVipModal();
+            }
+        });
+        function formatearHoraPeru(item) {
+            try {
+                const iso = String(item?.fecha_programada || '').trim();
+                if (iso && iso.includes('T')) {
+                    const dt = new Date(iso);
+                    if (!Number.isNaN(dt.getTime())) {
+                        return dt.toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false });
+                    }
+                }
+                const fSp = String(item?.fecha || '').split(' ')[1];
+                if (fSp && /^\d{2}:\d{2}/.test(fSp)) return fSp.slice(0, 5);
+                if (item?.hora_utc && /^\d{2}:\d{2}/.test(String(item.hora_utc))) {
+                    const [hh, mm] = String(item.hora_utc).split(':').map(Number);
+                    const peH = (hh - 5 + 24) % 24;
+                    return `${String(peH).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')}`;
+                }
+            } catch (e) {}
+            return 'Por confirmar';
+        }
         function abrirAuthModal() { document.getElementById('modal-auth').classList.remove('hidden'); }
         function cerrarAuthModal() { document.getElementById('modal-auth').classList.add('hidden'); }
 
@@ -1941,7 +1967,7 @@
             const probGoals = kp.avg_goals?.prob_pct != null ? Math.round(kp.avg_goals.prob_pct) : (recGoals.includes('2.5') ? Math.max(over25Val, under25Val) + 8 : (recGoals.includes('3.5') ? under35Val : over15Val));
 
             let recCards = cardsInsuf ? 'Datos insuficientes' : (mu.avg_cards?.recommended || kp.avg_cards?.recommended_efectivo || (kp.avg_cards?.recommended !== 'Datos insuficientes' ? kp.avg_cards?.recommended : kp.avg_cards?.recommended_modelado));
-            if (!recCards || recCards === 'Datos insuficientes') {
+            if (!cardsInsuf && (!recCards || recCards === 'Datos insuficientes')) {
                 if (avgCardsVal <= 2.95) recCards = 'Menos de 3.5 tarjetas';
                 else if (avgCardsVal <= 3.55) recCards = 'Menos de 4.5 tarjetas';
                 else if (avgCardsVal <= 3.95) recCards = 'Menos de 5.5 tarjetas';
@@ -1949,10 +1975,10 @@
                 else if (avgCardsVal >= 4.25) recCards = 'Más de 3.5 tarjetas';
                 else recCards = 'Más de 2.5 tarjetas';
             }
-            const probCards = kp.avg_cards?.prob_pct != null ? Math.round(kp.avg_cards.prob_pct) : 84;
+            const probCards = cardsInsuf ? 0 : (kp.avg_cards?.prob_pct != null ? Math.round(kp.avg_cards.prob_pct) : (mu.avg_cards?.prob_pct != null ? Math.round(mu.avg_cards.prob_pct) : 0));
 
             let recCorners = cornersInsuf ? 'Datos insuficientes' : (mu.avg_corners?.recommended || kp.avg_corners?.recommended_efectivo || (kp.avg_corners?.recommended !== 'Datos insuficientes' ? kp.avg_corners?.recommended : kp.avg_corners?.recommended_modelado));
-            if (!recCorners || recCorners === 'Datos insuficientes') {
+            if (!cornersInsuf && (!recCorners || recCorners === 'Datos insuficientes')) {
                 if (avgCornersVal <= 7.8) recCorners = 'Menos de 8.5 córners';
                 else if (avgCornersVal <= 8.6) recCorners = 'Menos de 9.5 córners';
                 else if (avgCornersVal <= 9.2) recCorners = 'Menos de 10.5 córners';
@@ -1960,7 +1986,7 @@
                 else if (avgCornersVal >= 9.5) recCorners = 'Más de 8.5 córners';
                 else recCorners = 'Más de 7.5 córners';
             }
-            const probCorners = kp.avg_corners?.prob_pct != null ? Math.round(kp.avg_corners.prob_pct) : 83;
+            const probCorners = cornersInsuf ? 0 : (kp.avg_corners?.prob_pct != null ? Math.round(kp.avg_corners.prob_pct) : (mu.avg_corners?.prob_pct != null ? Math.round(mu.avg_corners.prob_pct) : 0));
 
             const recShots = shotsInsuf ? 'Datos insuficientes' : (mu.avg_shots?.recommended || kp.avg_shots?.recommended_efectivo || kp.avg_shots?.recommended_modelado || `Más de ${Math.floor(avgShotsVal - 2.5) + 0.5} remates`);
             const probShots = (mu.avg_shots?.prob_pct ?? kp.avg_shots?.prob_pct_efectivo ?? kp.avg_shots?.prob_pct ?? kp.avg_shots?.prob_pct_modelado) != null ? Math.round(mu.avg_shots?.prob_pct ?? kp.avg_shots?.prob_pct_efectivo ?? kp.avg_shots?.prob_pct ?? kp.avg_shots?.prob_pct_modelado) : 68;
@@ -2309,21 +2335,21 @@
                         `).join('')}
                     </div>
                     ` : `
-                    <!-- Vista Bloqueada con Candado para Usuarios Gratuitos -->
+                    <!-- Vista Bloqueada con Candado para Usuarios Gratuitos (sin filtrar métricas reales en el DOM) -->
                     <div class="relative rounded-2xl overflow-hidden">
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 filter blur-[5px] select-none opacity-25 pointer-events-none">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 filter blur-[5px] select-none opacity-25 pointer-events-none" aria-hidden="true">
                             ${cards.map(c => `
                                 <div class="bg-[#141821] border border-slate-800/90 rounded-2xl p-4 space-y-2.5">
                                     <div class="flex items-center justify-between">
                                         <span class="text-xs font-semibold text-slate-400">${c.title}</span>
-                                        <span class="text-[10px] font-mono text-slate-500">${c.badge}</span>
+                                        <span class="text-[10px] font-mono text-slate-500">PRO •••</span>
                                     </div>
                                     <div class="flex items-center gap-2.5">
                                         ${c.icon}
-                                        <span class="text-2xl font-outfit font-black text-white">84%</span>
+                                        <span class="text-2xl font-outfit font-black text-white">••%</span>
                                     </div>
                                     <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                                        <div class="bg-[#00d054] h-full rounded-full" style="width: 78%"></div>
+                                        <div class="bg-[#00d054] h-full rounded-full" style="width: 72%"></div>
                                     </div>
                                     <div class="flex items-center justify-between text-xs pt-0.5">
                                         <span class="text-slate-400">Media de liga: <strong class="text-[#84cc16] font-mono ml-1">${c.avgLabel}</strong></span>
@@ -2683,8 +2709,6 @@
                 if (ventLbl && data.ventana_calendario && data.ventana_calendario.fin) {
                     ventLbl.innerText = `Hasta ${data.ventana_calendario.fin}`;
                 }
-                if (false) {
-                };
                 const todos = data.todos_los_partidos || data.todos || {};
                 if (todos && Object.keys(todos).length > 0) {
                     globalTodosPartidos = todos;
@@ -2730,6 +2754,9 @@
                 if (typeof poblarSelectoresJornada === 'function') poblarSelectoresJornada();
                 iniciarAutoSyncUI();
             } catch (e) {
+                if (e && (e.name === 'AbortError' || String(e).includes('AbortError'))) {
+                    return;
+                }
                 console.error("Error en cargarDatosCartelera:", e);
                 const cont = document.getElementById('sidebar-matches');
                 if (cont && (!globalTodosPartidos || Object.keys(globalTodosPartidos).length === 0)) {
@@ -3018,6 +3045,7 @@
                                 </div>
                             </div>
                             ${(() => {
+                                if (bloqueadoDestacado) return '';
                                 const filtroAct = (typeof _filtroMercadoActivo !== 'undefined') ? _filtroMercadoActivo : 'todos';
                                 const frObj = d.filtros_rapidos || {};
                                 if (filtroAct === 'goles') return `<div class="mt-2 text-[10px] text-emerald-300 bg-emerald-950/70 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 font-mono font-bold">⚽ ${esc(frObj.goles_linea || 'Más de 1.5 goles')} • ${Number(frObj.goles_prob || frObj.over_1_5 || 0).toFixed(1)}%</div>`;
@@ -3033,7 +3061,7 @@
                             }
                         </div>
                         <div class="flex items-center justify-between mt-3 pt-2.5 border-t border-cardBorder text-[10px]">
-                            <span class="text-slate-400 font-mono">${(d.fecha || '').split(' ')[1] || d.hora_utc || '15:00'} Hora Perú</span>
+                            <span class="text-slate-400 font-mono">${formatearHoraPeru(d)} Hora Perú</span>
                             ${bloqueadoDestacado
                                 ? `<button onclick="abrirVipModal()" class="text-amber-400 hover:underline font-bold flex items-center gap-1 cursor-pointer"><i class="fa-solid fa-crown text-[9px]"></i> PASE PRO</button>`
                                 : `<button onclick="mostrarDetalle('${d.id_partido}')" class="text-accentGreen hover:underline font-bold flex items-center gap-1 cursor-pointer">AUDITAR <i class="fa-solid fa-arrow-right text-[9px]"></i></button>`
@@ -3186,7 +3214,7 @@
                             <button onclick="enviarFijaDePartido('${item.id_partido}')" class="solo-admin hidden bg-sky-500/20 hover:bg-sky-500/30 text-sky-400 border border-sky-500/40 text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition" title="Enviar esta fija directamente al grupo VIP">
                                 <i class="fa-brands fa-telegram"></i> Emitir a Telegram VIP
                             </button>
-                            <span class="text-xs text-slate-300 font-mono bg-baseDark px-2.5 py-1 rounded-lg border border-cardBorder">${(item.fecha || "").split(" ")[0]} • ${(item.fecha || "").split(" ")[1] || "15:00"} Hora Perú</span>
+                            <span class="text-xs text-slate-300 font-mono bg-baseDark px-2.5 py-1 rounded-lg border border-cardBorder">${(item.fecha || "").split(" ")[0]} • ${formatearHoraPeru(item)} Hora Perú</span>
                         </div>
                     </div>
 
@@ -3474,8 +3502,8 @@
                             ${esVip ? `
                                 <div class="bg-amber-950/40 border border-amber-800/60 p-3 rounded-xl">
                                     <span class="text-[9px] text-amber-400 font-black uppercase block">${stks.micromercado_oro?.etiqueta || '⚡ Mercado Especializado'}</span>
-                                    <div class="text-xs font-black text-white mt-1 font-semibold">${stks.micromercado_oro?.mercado || pil.pilar_7_micromercados_friccion?.verde_seguro || 'Más de 7.5 Córners Totales'}</div>
-                                    <span class="text-[10px] text-amber-300 font-mono block mt-1">Probabilidad: ${stks.micromercado_oro?.probabilidad || '84.5%'}</span>
+                                    <div class="text-xs font-black text-white mt-1 font-semibold">${stks.micromercado_oro?.mercado || pil.pilar_7_micromercados_friccion?.verde_seguro || 'Datos insuficientes'}</div>
+                                    <span class="text-[10px] text-amber-300 font-mono block mt-1">Probabilidad: ${stks.micromercado_oro?.probabilidad || '—'}</span>
                                     <span class="text-[9px] text-slate-400 block mt-1 leading-tight">${stks.micromercado_oro?.motivo || 'Volumen ofensivo proyectado para el encuentro.'}</span>
                                 </div>
                             ` : `
@@ -3495,7 +3523,7 @@
                     <div class="border-t border-cardBorder pt-4">
                         <div class="flex items-center justify-between mb-3">
                             <h4 class="text-xs font-black uppercase text-cyan-400 tracking-wider flex items-center gap-1.5"><i class="fa-solid fa-dice"></i> 4. Simulación Monte Carlo (10,000 Partidos)</h4>
-                            <button onclick="ejecutarMonteCarloPartido('${item.id_partido}', '${item.local}', '${item.visitante}')" id="btn-mc-${item.id_partido}" class="bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-black text-xs px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5">
+                            <button onclick="ejecutarMonteCarloPartido('${esc(item.id_partido)}', '${String(item.local || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}', '${String(item.visitante || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')" id="btn-mc-${esc(item.id_partido)}" class="bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-black text-xs px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5">
                                 <i class="fa-solid fa-play"></i> ${esVip ? 'Simular Gráfico' : '🔒 Desbloquear con VIP'}
                             </button>
                         </div>
@@ -3516,9 +3544,7 @@
             window.scrollTo(0, 0);
             const selVoz = document.getElementById('selector-voz-ia');
             if (selVoz && window.vozPreferidaActual) selVoz.value = window.vozPreferidaActual;
-            if (typeof precargarAudioPartidoActual === 'function') {
-                setTimeout(() => precargarAudioPartidoActual(item), 60);
-            }
+            // Evitar auto-precarga pesada de audio al abrir tarjeta (evita net::ERR_ABORTED y acelera carga)
         }
 
         function cerrarDetallePartido() {
@@ -5106,8 +5132,13 @@
                 if (u === 'V' || u === 'W') puntos += 3;
                 else if (u === 'E') puntos += 1;
             });
-            const maxPts = partes.length * 3;
-            return Math.min(100, Math.max(0, Math.round((puntos / maxPts) * 100)));
+            // Suavizado bayesiano para muestras incompletas (<5): evita que 1 sola victoria muestre 100% engañoso
+            if (partes.length < 5) {
+                const faltantes = 5 - partes.length;
+                const puntosSuavizados = puntos + (faltantes * 1.2);
+                return Math.min(95, Math.max(5, Math.round((puntosSuavizados / 15) * 100)));
+            }
+            return Math.min(100, Math.max(0, Math.round((puntos / 15) * 100)));
         }
 
         function resumirConteoRacha5(rachaStr) {
@@ -5127,13 +5158,29 @@
                 return '<div class="pt-2 border-t border-cardBorder/40 text-[10px] text-amber-300 font-mono">Sin partidos verificados</div>';
             }
             return `
-                <div class="pt-2 border-t border-cardBorder/40 flex flex-wrap gap-1.5">
+                <div class="pt-2 border-t border-cardBorder/40 flex flex-col gap-1.5">
                     ${ultimosList.slice(0, 5).map(m => {
                         const res = String(m.resultado || '').toUpperCase();
-                        const cond = String(m.condicion || '').toUpperCase() === 'V' ? 'Visitante' : 'Local';
-                        const marc = m.marcador || '—';
+                        const cond = String(m.condicion || '').toUpperCase() === 'V' ? 'Vis' : 'Loc';
+                        const gf = m.gf != null ? m.gf : null;
+                        const gc = m.gc != null ? m.gc : null;
+                        const marc = (gf != null && gc != null) ? `${gf}-${gc}` : (m.marcador || '—');
+                        const fRaw = String(m.fecha || '').slice(0, 10);
+                        const fCorta = /^\d{4}-\d{2}-\d{2}$/.test(fRaw) ? `${fRaw.slice(8, 10)}/${fRaw.slice(5, 7)}` : '';
+                        const compCorta = String(m.competicion || '')
+                            .replace(/UEFA Champions League/i, 'UCL')
+                            .replace(/UEFA Europa League/i, 'UEL')
+                            .replace(/Italian Serie A/i, 'Serie A')
+                            .replace(/English Premier League/i, 'Premier')
+                            .replace(/Spanish LaLiga/i, 'LaLiga')
+                            .replace(/German Bundesliga/i, 'Bundesliga')
+                            .replace(/French Ligue 1/i, 'Ligue 1')
+                            .replace(/Competición Oficial/i, 'Oficial');
                         const col = res === 'V' ? 'text-emerald-300 border-emerald-500/30 bg-emerald-950/40' : (res === 'E' ? 'text-amber-300 border-amber-500/30 bg-amber-950/40' : 'text-rose-300 border-rose-500/30 bg-rose-950/40');
-                        return `<span class="text-[9px] font-mono px-2 py-0.5 rounded border ${col}" title="${esc(m.fecha || '')} • ${esc(m.competicion || '')}">${esc(res)} ${esc(marc)} vs ${esc(m.rival)} (${cond})</span>`;
+                        return `<div class="flex items-center justify-between gap-2 text-[10px] font-mono px-2.5 py-1 rounded-lg border ${col}" title="${esc(fRaw)} • ${esc(m.competicion || '')}">
+                            <span class="truncate"><strong>${esc(res)}</strong> ${esc(marc)} vs ${esc(m.rival)} <span class="opacity-70">(${cond})</span></span>
+                            <span class="text-[9px] opacity-75 whitespace-nowrap">${esc(fCorta)}${compCorta ? ' · ' + esc(compCorta) : ''}</span>
+                        </div>`;
                     }).join('')}
                 </div>
             `;
@@ -5156,8 +5203,8 @@
             const badgesLoc = rachaLoc ? renderizarBadgesRacha(rachaLoc) : '<span class="text-[10px] text-amber-300 font-mono">Sin partidos verificados</span>';
             const badgesVis = rachaVis ? renderizarBadgesRacha(rachaVis) : '<span class="text-[10px] text-amber-300 font-mono">Sin partidos verificados</span>';
 
-            const resumenLoc = rachaLoc ? resumirConteoRacha5(rachaLoc) : '0V-0E-0D';
-            const resumenVis = rachaVis ? resumirConteoRacha5(rachaVis) : '0V-0E-0D';
+            const resumenLoc = rachaLoc ? resumirConteoRacha5(rachaLoc) : '0V • 0E • 0D';
+            const resumenVis = rachaVis ? resumirConteoRacha5(rachaVis) : '0V • 0E • 0D';
 
             const gfLoc = locAnt.gf_ultimos3 != null ? locAnt.gf_ultimos3 : "—";
             const gcLoc = locAnt.gc_ultimos3 != null ? locAnt.gc_ultimos3 : "—";
@@ -5444,10 +5491,10 @@
         </div>
     </div>
 
-    <!-- Botón y Modal de Juego Responsable -->
-    <button id="jr-open" onclick="abrirJuegoResponsable()" class="fixed bottom-4 left-4 z-40 text-[10px] font-bold bg-slate-900/90 border border-slate-700/80 text-slate-300 hover:text-white px-3 py-1.5 rounded-lg shadow-xl backdrop-blur-md transition-all hover:border-cyan-500/50 flex items-center gap-1.5">
+    <!-- Botón y Modal de Juego Responsable (ubicado en esquina inferior derecha sin tapar pestañas ni avisos) -->
+    <button id="jr-open" onclick="abrirJuegoResponsable()" class="fixed bottom-4 right-4 z-40 text-[10px] font-bold bg-slate-900/90 border border-slate-700/80 text-slate-300 hover:text-white px-2.5 py-1.5 rounded-lg shadow-xl backdrop-blur-md transition-all hover:border-cyan-500/50 flex items-center gap-1.5 cursor-pointer">
         <span>🛡️</span>
-        <span>Juego responsable</span>
+        <span class="hidden sm:inline">Juego responsable</span>
     </button>
 
     <div id="jr-modal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-fadeIn">

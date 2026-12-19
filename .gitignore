@@ -5,6 +5,11 @@
 firebase_key.json
 *.json
 !.env.example
+!calendario_completo_temporada_2026_2027.json
+!plantillas_2026_2027.json
+
+# Accidentally bundled local tools
+Git/
 
 # Python
 .venv/
