@@ -16063,6 +16063,25 @@ class SportsAnalyticsEngine:
         stat_projection_label = f"Proyección: {suma_xg} goles esperados"
         safety_margin_label = f"Se esperan {suma_xg} goles (supera por +{round(max(0.4, suma_xg - 1.5), 2)} la línea de 1.5)"
 
+        _ref_nom = ref_info.get("nombre")
+        _ref_avg = ref_info.get("avg_cards")
+        _ref_perf = ref_info.get("perfil")
+        if arbitro_confirmado and _ref_nom and _ref_avg is not None:
+            _ref_phrase = f"con el árbitro {_ref_nom} ({_ref_avg} tarj./p • {_ref_perf})"
+            _ref_pilar4 = (
+                f"Árbitro: {_ref_nom} ({_ref_perf} • {_ref_avg} tarj./p vs {ref_info.get('league_avg_cards')} liga) | λ Tarjetas: {tarjetas_esperadas:.2f}."
+                if tarjetas_activas else f"Árbitro: {_ref_nom} ({_ref_perf} • {_ref_avg} tarj./p)."
+            )
+            _ref_pilar7 = f"λ Tarjetas: {tarjetas_esperadas:.2f} (Árbitro {_ref_nom}: {_ref_avg}/p)" if tarjetas_activas else "Tarjetas: Datos insuficientes"
+        elif _ref_nom:
+            _ref_phrase = f"con el árbitro {_ref_nom} (según promedio disciplinario de ambos clubes)"
+            _ref_pilar4 = f"Árbitro: {_ref_nom} | λ Tarjetas: {tarjetas_esperadas:.2f} (promedio disciplinario de ambos clubes)." if tarjetas_activas else f"Árbitro designado: {_ref_nom}."
+            _ref_pilar7 = f"λ Tarjetas: {tarjetas_esperadas:.2f} (Árbitro {_ref_nom})" if tarjetas_activas else "Tarjetas: Datos insuficientes"
+        else:
+            _ref_phrase = "según promedio disciplinario verificado de ambos clubes"
+            _ref_pilar4 = f"λ Tarjetas proyectado: {tarjetas_esperadas:.2f} (promedio disciplinario de ambos clubes)." if tarjetas_activas else "Árbitro y tarjetas: Datos insuficientes."
+            _ref_pilar7 = f"λ Tarjetas: {tarjetas_esperadas:.2f}" if tarjetas_activas else "Tarjetas: Datos insuficientes"
+
         # Caso 1: JUEGO INTERIOR VERTICAL CON POCOS CÓRNERS (Ej. Sassuolo vs Lazio: muchos goles por dentro, <= 8.2 córners esp.)
         if corners_disponibles and corners_estimados <= 8.2 and es_ataque_interior_vertical:
             linea_c_under = "9.5" if corners_estimados <= 7.8 else "10.5"
@@ -16089,7 +16108,7 @@ class SportsAnalyticsEngine:
             prob_principal = f"{conf_val}%"
             justificacion_quant = (
                 f"λ Tarjetas proyectado en {tarjetas_esperadas:.2f} ({raw_cards_h:.1f} {home} + {raw_cards_a:.1f} {away}) "
-                f"con el árbitro {ref_info.get('nombre')} ({ref_info.get('avg_cards')} tarj./p • {ref_info.get('perfil')}), muy por debajo del límite de {linea_t_under}."
+                f"{_ref_phrase}, muy por debajo del límite de {linea_t_under}."
             )
             num_selecciones = 1
             tipo_mercado_code = "CARDS"
@@ -16103,8 +16122,8 @@ class SportsAnalyticsEngine:
             mercado_sugerido = f"Más de {linea_t} tarjetas"
             prob_principal = f"{conf_val}%"
             justificacion_quant = (
-                f"λ Tarjetas cruzado de {tarjetas_esperadas:.2f} ({raw_cards_h:.1f} {home} + {raw_cards_a:.1f} {away}) ponderado con el árbitro "
-                f"{ref_info.get('nombre')} ({ref_info.get('avg_cards')} tarj./p • {ref_info.get('perfil')}), superando la línea de {linea_t}."
+                f"λ Tarjetas cruzado de {tarjetas_esperadas:.2f} ({raw_cards_h:.1f} {home} + {raw_cards_a:.1f} {away}) "
+                f"{_ref_phrase}, superando la línea de {linea_t}."
             )
             num_selecciones = 1
             tipo_mercado_code = "CARDS"
@@ -16429,10 +16448,7 @@ class SportsAnalyticsEngine:
                 "tendencia": f"Mejor momento competitivo para {away}" if (la > lh + 0.25 or (_n_a_lbl >= 3 and _n_h_lbl >= 3 and _ppg_a >= _ppg_h + 0.5)) else (f"Mejor momento competitivo para {home}" if (lh > la + 0.25 or (_n_h_lbl >= 3 and _n_a_lbl >= 3 and _ppg_h >= _ppg_a + 0.5)) else "Rendimiento reciente equilibrado")
             },
             "pilar_4_historial_h2h": {
-                "friccion": (
-                    f"Árbitro: {ref_info.get('nombre')} ({ref_info.get('perfil')} • {ref_info.get('avg_cards')} tarj./p vs {ref_info.get('league_avg_cards')} liga) | λ Tarjetas: {tarjetas_esperadas:.2f}."
-                    if tarjetas_activas else "Árbitro y tarjetas: Datos insuficientes (no provistos por football-data.org)."
-                ),
+                "friccion": _ref_pilar4,
                 "antecedente_directo": h2h_directo.get("resumen", ""),
                 "balance_duelos": f"{h2h_directo.get('victorias_local', 0)}V local - {h2h_directo.get('empates', 0)}E - {h2h_directo.get('victorias_visitante', 0)}V visita"
             },
@@ -16449,10 +16465,7 @@ class SportsAnalyticsEngine:
                 "seguridad_senal": f"{signal_hash} • {safety_margin_label}"
             },
             "pilar_7_micromercados_friccion": {
-                "tarjetas_proyectadas": (
-                    f"λ Tarjetas: {tarjetas_esperadas:.2f} (Árbitro {ref_info.get('nombre')}: {ref_info.get('avg_cards')}/p)"
-                    if tarjetas_activas else "Tarjetas: Datos insuficientes"
-                ) + " | " + (
+                "tarjetas_proyectadas": _ref_pilar7 + " | " + (
                     f"λ Córners: {corners_estimados:.1f}" if corners_disponibles else "Córners: Datos insuficientes"
                 ),
                 "verde_seguro": micro_mercado,
@@ -23407,20 +23420,29 @@ except Exception:
     pass
 
 def _arranque_ratings():
-    time.sleep(2)
+    # Esperar 3s para que Gunicorn atienda inmediatamente la primera carga sin competir por CPU
+    time.sleep(3)
     try:
         CalendarSyncService.load_persisted_fd_calendar()
+        ensure_fixtures_date_index(force=True)
+        op_hoy = get_current_operational_date()
+        # 1. Enriquecer primero los partidos de HOY con ESPN (rápido, sin cuota restrictiva) para que la cartelera
+        #    y el termómetro de rachas queden listos en segundos tras el arranque.
+        MatchEnrichmentCache.enrich_calendar_worker(target_date=op_hoy, limit=25)
+        SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
+        invalidate_calendar_caches(rebuild_pool=False)
+        try:
+            DailyAutomationPipeline.bump_data_version(reason="ARRANQUE_ENRIQUECIMIENTO_HOY")
+        except Exception:
+            pass
+        # 2. Luego sincronizar calendario/ratings completos con football-data.org en segundo plano
         CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=90)
         ensure_fixtures_date_index(force=True)
         actualizar_ratings_reales()
         SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
-        # Enriquecer todos los partidos de la jornada activa (últimos 5 reales multi-competición + boxscore)
-        op_hoy = get_current_operational_date()
-        MatchEnrichmentCache.enrich_calendar_worker(target_date=op_hoy, limit=40)
-        SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
         invalidate_calendar_caches(rebuild_pool=False)
         try:
-            DailyAutomationPipeline.bump_data_version(reason="ARRANQUE_RATINGS_Y_ENRIQUECIMIENTO")
+            DailyAutomationPipeline.bump_data_version(reason="ARRANQUE_RATINGS_COMPLETOS")
         except Exception:
             pass
         now_pe = Top3RotationManager.now_peru()
@@ -24634,6 +24656,28 @@ def create_app() -> Flask:
                     fecha_dia_solo = fecha_dia_solo or fecha_mostrada_destacados
                     div_name = fix.get("_liga_norm") or normalizar_nombre_liga(fix.get("liga") or "Otras Ligas")
                     fix["liga"] = div_name
+
+                    # RUTA ULTRA-RÁPIDA PARA CALENDARIO FUTURO EN ?modo=resumen:
+                    # Evita ejecutar análisis completo (Poisson 8x8 + 7 pilares + props) para ~900 partidos futuros
+                    # que solo se listan en el menú lateral y cargan su análisis completo bajo demanda al abrirlos.
+                    if es_modo_resumen and fecha_dia_solo != fecha_mostrada_destacados:
+                        item_ligero = {
+                            "id_partido": fix.get("id_partido"),
+                            "partido": f"{loc} vs {vis}",
+                            "local": loc,
+                            "visitante": vis,
+                            "liga": div_name,
+                            "codigo_liga": fix.get("codigo_liga", "OFL"),
+                            "fecha": fecha_dia_solo,
+                            "fecha_programada": f_utc,
+                            "fecha_local_partido": fecha_dia_solo,
+                            "hora_utc": (f_utc[11:16] if len(f_utc) >= 16 else "14:00"),
+                            "estado": fix.get("estado", "SCHEDULED"),
+                            "jornada": fix.get("jornada"),
+                            "resumen_ligero": True,
+                        }
+                        todos.setdefault(div_name, []).append(item_ligero)
+                        continue
 
                     analisis = analytics.generate_institutional_analysis(fix)
 
