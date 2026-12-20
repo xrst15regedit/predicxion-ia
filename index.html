@@ -1347,20 +1347,27 @@
             notificar("Transmitiendo balance oficial de auditoría al canal de Telegram...");
 
             try {
+                const hdrs = await authHeaders();
+                const payload = (typeof fechaHistorialActiva === 'string' && fechaHistorialActiva.trim())
+                    ? { fecha: fechaHistorialActiva.trim() }
+                    : {};
                 const res = await fetch(`${API_BASE}/api/v1/vip/telegram-auditoria/broadcast`, {
                     method: 'POST',
-                    headers: await authHeaders()
+                    headers: { 'Content-Type': 'application/json', ...hdrs },
+                    body: JSON.stringify(payload)
                 });
-                const data = await res.json();
-                if (data.success) {
+                const rawTxt = await res.text();
+                let data = {};
+                try { data = JSON.parse(rawTxt); } catch (_) { data = { success: false, error: `HTTP ${res.status}: ${rawTxt.slice(0, 120)}` }; }
+                if (res.ok && data.success) {
                     notificar(`✓ Reporte de auditoría transmitido con éxito a Telegram.`);
                 } else {
-                    notificar(data.error || "Error al transmitir auditoría.");
+                    notificar(data.error || `Error HTTP ${res.status} al transmitir auditoría.`);
                 }
             } catch (e) {
-                notificar("Error de red con el bot de Telegram.");
+                notificar(`Error de conexión con el servidor (${e?.message || 'red'}).`);
             } finally {
-                if (btn) btn.innerHTML = `<i class="fa-brands fa-telegram"></i> Enviar resumen a Telegram`;
+                if (btn) btn.innerHTML = `<i class="fa-solid fa-camera text-sm"></i> <span>Enviar Captura Resultados</span>`;
             }
         }
 
