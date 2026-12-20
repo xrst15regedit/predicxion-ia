@@ -3532,6 +3532,11 @@
                         ${renderizarTermometroRachaHtml(item)}
                     </div>
 
+                    <!-- 2.3 DESGLOSE EXACTO: AMBOS ANOTAN (4 ESCENARIOS + CAPACIDAD DE ANOTACIÓN) -->
+                    <div class="border-t border-cardBorder/60 pt-4">
+                        ${renderizarEscenariosBttsHtml(item)}
+                    </div>
+
                     <!-- 2.5 ESTRUCTURA ODDSTER: PROBABILIDADES CLAVE (KEY PROBABILITIES) -->
                     <div class="border-t border-cardBorder/60 pt-4" id="oddster-key-probs-section">
                         ${renderizarKeyProbabilitiesOddsterHtml(item)}
@@ -5270,6 +5275,144 @@
                 if (window._top3LockedKeys.has(`${l.trim().toLowerCase()}|${v.trim().toLowerCase()}`)) return true;
             }
             return false;
+        }
+
+        function renderizarEscenariosBttsHtml(item) {
+            const escB = item.btts_escenarios
+                || (item.probabilidades && item.probabilidades.btts_escenarios)
+                || (item.key_probabilities && item.key_probabilities.btts && item.key_probabilities.btts.escenarios)
+                || null;
+
+            // Fallback matemático Poisson puro si se está viendo un resumen antiguo sin btts_escenarios
+            let ambosPct, soloLocPct, soloVisPct, ningunoPct, bttsNoPct, pLocAnota, pVisAnota, domCode, domLabel, metReal, calibrado;
+            if (escB && escB.ambos_anotan_pct != null) {
+                ambosPct = Number(escB.ambos_anotan_pct);
+                soloLocPct = Number(escB.solo_local_pct);
+                soloVisPct = Number(escB.solo_visita_pct);
+                ningunoPct = Number(escB.ninguno_0_0_pct);
+                bttsNoPct = Number(escB.ambos_no_anotan_pct ?? (100 - ambosPct));
+                pLocAnota = Number(escB.prob_local_anota_pct ?? (ambosPct + soloLocPct));
+                pVisAnota = Number(escB.prob_visita_anota_pct ?? (ambosPct + soloVisPct));
+                domCode = escB.escenario_dominante_codigo || '';
+                domLabel = escB.escenario_dominante || '';
+                metReal = escB.metricas_reales || {};
+                calibrado = Boolean(escB.calibrado_con_metricas_reales);
+            } else {
+                const lh = Number(item.parametros_xg?.lambda_home ?? 1.35);
+                const la = Number(item.parametros_xg?.lambda_away ?? 1.15);
+                const pL = 1 - Math.exp(-lh);
+                const pV = 1 - Math.exp(-la);
+                ambosPct = Math.round(pL * pV * 1000) / 10;
+                soloLocPct = Math.round(pL * (1 - pV) * 1000) / 10;
+                soloVisPct = Math.round((1 - pL) * pV * 1000) / 10;
+                ningunoPct = Math.max(0, Math.round((100 - ambosPct - soloLocPct - soloVisPct) * 10) / 10);
+                bttsNoPct = Math.round((100 - ambosPct) * 10) / 10;
+                pLocAnota = Math.round(pL * 1000) / 10;
+                pVisAnota = Math.round(pV * 1000) / 10;
+                domCode = (ambosPct >= soloLocPct && ambosPct >= soloVisPct && ambosPct >= ningunoPct)
+                    ? 'AMBOS_ANOTAN'
+                    : (soloLocPct >= soloVisPct && soloLocPct >= ningunoPct ? 'SOLO_LOCAL' : (soloVisPct >= ningunoPct ? 'SOLO_VISITA' : 'NINGUNO_0_0'));
+                domLabel = domCode === 'AMBOS_ANOTAN' ? `Ambos anotan (${ambosPct}%)`
+                    : (domCode === 'SOLO_LOCAL' ? `Solo anota ${item.local} (${soloLocPct}%)`
+                    : (domCode === 'SOLO_VISITA' ? `Solo anota ${item.visitante} (${soloVisPct}%)` : `0-0 (${ningunoPct}%)`));
+                metReal = {};
+                calibrado = false;
+            }
+
+            const locN = esc(item.local || 'Local');
+            const visN = esc(item.visitante || 'Visitante');
+            const esBttsSi = ambosPct >= 50.0;
+
+            const fmtPct = (v) => (v != null && !Number.isNaN(Number(v))) ? `${Number(v).toFixed(1)}%` : '—';
+            const cardBorder = (code, activeCls) => domCode === code ? `${activeCls} ring-1 ring-inset` : 'border-cardBorder/80';
+
+            const hasMetLoc = metReal && (metReal.local_clean_sheet_pct != null || metReal.local_fts_pct != null);
+            const hasMetVis = metReal && (metReal.visita_clean_sheet_pct != null || metReal.visita_fts_pct != null);
+
+            const metStripHtml = (hasMetLoc || hasMetVis) ? `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+                    ${hasMetLoc ? `
+                    <div class="bg-cardDark/70 border border-emerald-500/20 rounded-xl px-3 py-2 text-[10px] font-mono flex flex-wrap items-center justify-between gap-1.5">
+                        <span class="text-emerald-300 font-bold">🏠 ${locN}${metReal.local_usa_split_casa ? ' (Casa)' : ''} · ${metReal.muestra_local || 0}p</span>
+                        <span class="text-slate-300">Arco en 0: <strong class="text-white">${fmtPct(metReal.local_clean_sheet_pct)}</strong> · Sin gol: <strong class="text-white">${fmtPct(metReal.local_fts_pct)}</strong> · BTTS: <strong class="text-emerald-300">${fmtPct(metReal.local_btts_pct)}</strong></span>
+                    </div>` : ''}
+                    ${hasMetVis ? `
+                    <div class="bg-cardDark/70 border border-cyan-500/20 rounded-xl px-3 py-2 text-[10px] font-mono flex flex-wrap items-center justify-between gap-1.5">
+                        <span class="text-cyan-300 font-bold">✈️ ${visN}${metReal.visita_usa_split_fuera ? ' (Visita)' : ''} · ${metReal.muestra_visita || 0}p</span>
+                        <span class="text-slate-300">Arco en 0: <strong class="text-white">${fmtPct(metReal.visita_clean_sheet_pct)}</strong> · Sin gol: <strong class="text-white">${fmtPct(metReal.visita_fts_pct)}</strong> · BTTS: <strong class="text-cyan-300">${fmtPct(metReal.visita_btts_pct)}</strong></span>
+                    </div>` : ''}
+                </div>` : '';
+
+            return `
+                <div class="space-y-3">
+                    <div class="flex items-center justify-between flex-wrap gap-2">
+                        <h4 class="text-xs font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1.5 m-0">
+                            <i class="fa-solid fa-arrows-left-right text-emerald-400"></i> Desglose Exacto: Ambos Anotan (4 Escenarios)
+                        </h4>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="text-[10px] font-mono font-black px-2.5 py-0.5 rounded border ${esBttsSi ? 'bg-emerald-950/80 text-accentGreen border-emerald-500/40' : 'bg-sky-950/80 text-sky-300 border-sky-500/40'}">
+                                ${esBttsSi ? `BTTS SÍ: ${ambosPct.toFixed(1)}%` : `BTTS NO: ${bttsNoPct.toFixed(1)}%`}
+                            </span>
+                            <span class="text-[10px] font-mono text-slate-400 bg-baseDark px-2 py-0.5 rounded border border-cardBorder/70">
+                                ${calibrado ? 'Poisson + Dixon-Coles + Splits Reales' : 'Poisson + Dixon-Coles'}
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- Probabilidad individual de anotar al menos 1 gol -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="bg-baseDark/90 border border-cardBorder rounded-xl p-3 space-y-1.5">
+                            <div class="flex items-center justify-between text-[11px]">
+                                <span class="font-bold text-slate-200 truncate">⚽ ${locN} anota ≥ 1 gol</span>
+                                <span class="font-mono font-black text-accentGreen">${pLocAnota.toFixed(1)}%</span>
+                            </div>
+                            <div class="w-full bg-cardDark rounded-full h-2 overflow-hidden border border-cardBorder/60">
+                                <div class="bg-gradient-to-r from-emerald-500 to-lime-400 h-2 rounded-full" style="width: ${Math.min(100, Math.max(4, pLocAnota))}%"></div>
+                            </div>
+                        </div>
+                        <div class="bg-baseDark/90 border border-cardBorder rounded-xl p-3 space-y-1.5">
+                            <div class="flex items-center justify-between text-[11px]">
+                                <span class="font-bold text-slate-200 truncate">⚽ ${visN} anota ≥ 1 gol</span>
+                                <span class="font-mono font-black text-cyan-400">${pVisAnota.toFixed(1)}%</span>
+                            </div>
+                            <div class="w-full bg-cardDark rounded-full h-2 overflow-hidden border border-cardBorder/60">
+                                <div class="bg-gradient-to-r from-blue-500 to-cyan-400 h-2 rounded-full" style="width: ${Math.min(100, Math.max(4, pVisAnota))}%"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Los 4 escenarios exactos (suman 100%) -->
+                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        <div class="bg-baseDark/95 border ${cardBorder('AMBOS_ANOTAN', 'border-emerald-500/70 ring-emerald-500/30')} rounded-xl p-3 text-center space-y-1">
+                            <div class="text-[10px] font-black uppercase text-emerald-400">⚽⚽ Ambos Anotan</div>
+                            <div class="text-xl font-black font-mono text-white">${ambosPct.toFixed(1)}%</div>
+                            <div class="text-[10px] text-slate-400">BTTS Sí (1-1, 2-1...)</div>
+                        </div>
+                        <div class="bg-baseDark/95 border ${cardBorder('SOLO_LOCAL', 'border-cyan-500/70 ring-cyan-500/30')} rounded-xl p-3 text-center space-y-1">
+                            <div class="text-[10px] font-black uppercase text-cyan-400 truncate">🏠 Solo ${locN}</div>
+                            <div class="text-xl font-black font-mono text-white">${soloLocPct.toFixed(1)}%</div>
+                            <div class="text-[10px] text-slate-400">Local gana en 0 (1-0, 2-0...)</div>
+                        </div>
+                        <div class="bg-baseDark/95 border ${cardBorder('SOLO_VISITA', 'border-blue-500/70 ring-blue-500/30')} rounded-xl p-3 text-center space-y-1">
+                            <div class="text-[10px] font-black uppercase text-blue-400 truncate">✈️ Solo ${visN}</div>
+                            <div class="text-xl font-black font-mono text-white">${soloVisPct.toFixed(1)}%</div>
+                            <div class="text-[10px] text-slate-400">Visita gana en 0 (0-1, 0-2...)</div>
+                        </div>
+                        <div class="bg-baseDark/95 border ${cardBorder('NINGUNO_0_0', 'border-amber-500/70 ring-amber-500/30')} rounded-xl p-3 text-center space-y-1">
+                            <div class="text-[10px] font-black uppercase text-amber-400">🔒 Ninguno (0-0)</div>
+                            <div class="text-xl font-black font-mono text-white">${ningunoPct.toFixed(1)}%</div>
+                            <div class="text-[10px] text-slate-400">Empate sin goles</div>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-between flex-wrap gap-2 text-[10px] text-slate-400 bg-baseDark/60 border border-cardBorder/60 rounded-xl px-3 py-2">
+                        <span>📌 Escenario dominante: <strong class="text-white">${esc(domLabel)}</strong></span>
+                        <span class="font-mono">BTTS No total = Solo Local + Solo Visita + 0-0 = <strong class="text-sky-300">${bttsNoPct.toFixed(1)}%</strong></span>
+                    </div>
+
+                    ${metStripHtml}
+                </div>
+            `;
         }
 
         function renderizarTermometroRachaHtml(item) {

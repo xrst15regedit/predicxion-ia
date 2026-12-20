@@ -15711,6 +15711,25 @@ class SportsAnalyticsEngine:
         ca_vals = [float(x["corners"]) for x in away_sample if x.get("corners") is not None]
         cca_vals = [float(x["corners_concedidos"]) for x in away_sample if x.get("corners_concedidos") is not None]
 
+        # Métricas reales para calibración de Ambos Anotan (BTTS):
+        # Portería a cero (Clean Sheet %), Partidos sin anotar (Failed to Score %) y tasa empírica BTTS (general + splits Local/Visita)
+        def _rate_pct(sample_list, pred_fn):
+            if not sample_list:
+                return None
+            return round((sum(1 for x in sample_list if pred_fn(x)) / len(sample_list)) * 100.0, 1)
+
+        clean_sheet_pct = _rate_pct(season_sample, lambda x: int(x.get("gc", 0)) == 0)
+        clean_sheet_home_pct = _rate_pct(home_sample, lambda x: int(x.get("gc", 0)) == 0)
+        clean_sheet_away_pct = _rate_pct(away_sample, lambda x: int(x.get("gc", 0)) == 0)
+
+        fts_pct = _rate_pct(season_sample, lambda x: int(x.get("gf", 0)) == 0)
+        fts_home_pct = _rate_pct(home_sample, lambda x: int(x.get("gf", 0)) == 0)
+        fts_away_pct = _rate_pct(away_sample, lambda x: int(x.get("gf", 0)) == 0)
+
+        btts_rate_pct = _rate_pct(season_sample, lambda x: int(x.get("gf", 0)) >= 1 and int(x.get("gc", 0)) >= 1)
+        btts_home_pct = _rate_pct(home_sample, lambda x: int(x.get("gf", 0)) >= 1 and int(x.get("gc", 0)) >= 1)
+        btts_away_pct = _rate_pct(away_sample, lambda x: int(x.get("gf", 0)) >= 1 and int(x.get("gc", 0)) >= 1)
+
         res_obj = {
             "partidos": last_5,
             "muestra_n": n,
@@ -15729,6 +15748,15 @@ class SportsAnalyticsEngine:
             "corners_away_avg": round(sum(ca_vals) / len(ca_vals), 2) if ca_vals else None,
             "corners_concedidos_away_avg": round(sum(cca_vals) / len(cca_vals), 2) if cca_vals else None,
             "corners_away_n": len(ca_vals),
+            "clean_sheet_pct": clean_sheet_pct,
+            "clean_sheet_home_pct": clean_sheet_home_pct,
+            "clean_sheet_away_pct": clean_sheet_away_pct,
+            "fts_pct": fts_pct,
+            "fts_home_pct": fts_home_pct,
+            "fts_away_pct": fts_away_pct,
+            "btts_rate_pct": btts_rate_pct,
+            "btts_home_pct": btts_home_pct,
+            "btts_away_pct": btts_away_pct,
             "streak": streak_str,
             "resumen_ved": f"{wins}V-{draws}E-{losses}D" if n > 0 else "0V-0E-0D",
             "wins": wins, "draws": draws, "losses": losses,
@@ -15809,6 +15837,15 @@ class SportsAnalyticsEngine:
                 "corners_away_avg": hist_5.get("corners_away_avg"),
                 "corners_concedidos_away_avg": hist_5.get("corners_concedidos_away_avg"),
                 "corners_away_n": hist_5.get("corners_away_n", 0),
+                "clean_sheet_pct": hist_5.get("clean_sheet_pct"),
+                "clean_sheet_home_pct": hist_5.get("clean_sheet_home_pct"),
+                "clean_sheet_away_pct": hist_5.get("clean_sheet_away_pct"),
+                "fts_pct": hist_5.get("fts_pct"),
+                "fts_home_pct": hist_5.get("fts_home_pct"),
+                "fts_away_pct": hist_5.get("fts_away_pct"),
+                "btts_rate_pct": hist_5.get("btts_rate_pct"),
+                "btts_home_pct": hist_5.get("btts_home_pct"),
+                "btts_away_pct": hist_5.get("btts_away_pct"),
                 "streak": hist_5["streak"],
                 "muestra_n": n_real,
                 "pts_last3": hist_5["pts"],
@@ -15849,6 +15886,15 @@ class SportsAnalyticsEngine:
                 "corners_away_avg": hist_5.get("corners_away_avg"),
                 "corners_concedidos_away_avg": hist_5.get("corners_concedidos_away_avg"),
                 "corners_away_n": hist_5.get("corners_away_n", 0),
+                "clean_sheet_pct": hist_5.get("clean_sheet_pct"),
+                "clean_sheet_home_pct": hist_5.get("clean_sheet_home_pct"),
+                "clean_sheet_away_pct": hist_5.get("clean_sheet_away_pct"),
+                "fts_pct": hist_5.get("fts_pct"),
+                "fts_home_pct": hist_5.get("fts_home_pct"),
+                "fts_away_pct": hist_5.get("fts_away_pct"),
+                "btts_rate_pct": hist_5.get("btts_rate_pct"),
+                "btts_home_pct": hist_5.get("btts_home_pct"),
+                "btts_away_pct": hist_5.get("btts_away_pct"),
                 "streak": hist_5["streak"],
                 "muestra_n": n_real,
                 "pts_last3": hist_5["pts"],
@@ -16050,7 +16096,7 @@ class SportsAnalyticsEngine:
         return lh, la, fouls
 
     @classmethod
-    def evaluate_match_probabilities(cls, lambda_home: float, lambda_away: float) -> dict:
+    def evaluate_match_probabilities(cls, lambda_home: float, lambda_away: float, btts_context: dict = None) -> dict:
         max_goals = 8
         prob_matrix = np.zeros((max_goals, max_goals))
 
@@ -16079,17 +16125,188 @@ class SportsAnalyticsEngine:
 
         prob_under_2_5 = 0.0
         prob_under_1_5 = 0.0
-        prob_btts = 0.0
+        prob_btts_dc = 0.0
+        prob_only_h_dc = 0.0
+        prob_only_a_dc = 0.0
+        prob_00_dc = float(prob_matrix[0, 0])
 
         for h in range(max_goals):
             for a in range(max_goals):
-                p = prob_matrix[h, a]
+                p = float(prob_matrix[h, a])
                 if (h + a) <= 2:
                     prob_under_2_5 += p
                 if (h + a) <= 1:
                     prob_under_1_5 += p
                 if h >= 1 and a >= 1:
-                    prob_btts += p
+                    prob_btts_dc += p
+                elif h >= 1 and a == 0:
+                    prob_only_h_dc += p
+                elif h == 0 and a >= 1:
+                    prob_only_a_dc += p
+
+        # Probabilidades marginales base Dixon-Coles: P(Local >= 1) y P(Visita >= 1)
+        p_h_scores_dc = min(0.99, max(0.01, prob_btts_dc + prob_only_h_dc))
+        p_a_scores_dc = min(0.99, max(0.01, prob_btts_dc + prob_only_a_dc))
+
+        p_btts_final = prob_btts_dc
+        p_only_h_final = prob_only_h_dc
+        p_only_a_final = prob_only_a_dc
+        p_00_final = prob_00_dc
+        p_h_scores_final = p_h_scores_dc
+        p_a_scores_final = p_a_scores_dc
+        calibrado_splits = False
+        metricas_reales_btts = {}
+
+        # Calibración Bayesiana con Clean Sheet %, Failed to Score %, Tiros al Arco y BTTS empírico (Local en casa / Visita fuera)
+        if isinstance(btts_context, dict):
+            h_st = btts_context.get("home_stat") or {}
+            a_st = btts_context.get("away_stat") or {}
+            h_home_n = int(h_st.get("home_n") or 0)
+            a_away_n = int(a_st.get("away_n") or 0)
+            h_seas_n = int(h_st.get("season_n") or h_st.get("muestra_n") or 0)
+            a_seas_n = int(a_st.get("season_n") or a_st.get("muestra_n") or 0)
+
+            h_fts = h_st.get("fts_home_pct") if (h_home_n >= 2 and h_st.get("fts_home_pct") is not None) else h_st.get("fts_pct")
+            h_cs = h_st.get("clean_sheet_home_pct") if (h_home_n >= 2 and h_st.get("clean_sheet_home_pct") is not None) else h_st.get("clean_sheet_pct")
+            h_btts = h_st.get("btts_home_pct") if (h_home_n >= 2 and h_st.get("btts_home_pct") is not None) else h_st.get("btts_rate_pct")
+
+            a_fts = a_st.get("fts_away_pct") if (a_away_n >= 2 and a_st.get("fts_away_pct") is not None) else a_st.get("fts_pct")
+            a_cs = a_st.get("clean_sheet_away_pct") if (a_away_n >= 2 and a_st.get("clean_sheet_away_pct") is not None) else a_st.get("clean_sheet_pct")
+            a_btts = a_st.get("btts_away_pct") if (a_away_n >= 2 and a_st.get("btts_away_pct") is not None) else a_st.get("btts_rate_pct")
+
+            sot_h = h_st.get("tiros_puerta")
+            sot_a = a_st.get("tiros_puerta")
+
+            metricas_reales_btts = {
+                "local_clean_sheet_pct": h_cs,
+                "local_fts_pct": h_fts,
+                "local_btts_pct": h_btts,
+                "local_usa_split_casa": bool(h_home_n >= 2 and h_st.get("fts_home_pct") is not None),
+                "muestra_local": h_home_n if (h_home_n >= 2 and h_st.get("fts_home_pct") is not None) else h_seas_n,
+                "visita_clean_sheet_pct": a_cs,
+                "visita_fts_pct": a_fts,
+                "visita_btts_pct": a_btts,
+                "visita_usa_split_fuera": bool(a_away_n >= 2 and a_st.get("fts_away_pct") is not None),
+                "muestra_visita": a_away_n if (a_away_n >= 2 and a_st.get("fts_away_pct") is not None) else a_seas_n,
+                "sot_local": sot_h,
+                "sot_visita": sot_a,
+            }
+
+            n_eff_h = int(metricas_reales_btts["muestra_local"] or 0)
+            n_eff_a = int(metricas_reales_btts["muestra_visita"] or 0)
+
+            # 1) Probabilidad empírica de anotar del Local (no quedarse en 0 × rival no deja arco en 0)
+            emp_h_parts = []
+            if h_fts is not None:
+                emp_h_parts.append(1.0 - (float(h_fts) / 100.0))
+            if a_cs is not None:
+                emp_h_parts.append(1.0 - (float(a_cs) / 100.0))
+
+            emp_a_parts = []
+            if a_fts is not None:
+                emp_a_parts.append(1.0 - (float(a_fts) / 100.0))
+            if h_cs is not None:
+                emp_a_parts.append(1.0 - (float(h_cs) / 100.0))
+
+            if emp_h_parts and (n_eff_h >= 2 or n_eff_a >= 2):
+                p_emp_h = sum(emp_h_parts) / len(emp_h_parts)
+                w_h = min(0.25, 0.035 * max(n_eff_h, n_eff_a))
+                p_h_scores_final = (1.0 - w_h) * p_h_scores_dc + w_h * p_emp_h
+                calibrado_splits = True
+
+            if emp_a_parts and (n_eff_a >= 2 or n_eff_h >= 2):
+                p_emp_a = sum(emp_a_parts) / len(emp_a_parts)
+                w_a = min(0.25, 0.035 * max(n_eff_a, n_eff_h))
+                p_a_scores_final = (1.0 - w_a) * p_a_scores_dc + w_a * p_emp_a
+                calibrado_splits = True
+
+            # 2) Ajuste sutil por volumen real de Tiros al Arco (Shots on Target)
+            if sot_h is not None:
+                if float(sot_h) < 2.5:
+                    p_h_scores_final -= 0.04
+                elif float(sot_h) >= 6.0:
+                    p_h_scores_final += 0.03
+                calibrado_splits = True
+            if sot_a is not None:
+                if float(sot_a) < 2.5:
+                    p_a_scores_final -= 0.04
+                elif float(sot_a) >= 6.0:
+                    p_a_scores_final += 0.03
+                calibrado_splits = True
+
+            p_h_scores_final = min(0.96, max(0.08, p_h_scores_final))
+            p_a_scores_final = min(0.96, max(0.08, p_a_scores_final))
+
+            # 3) Reconstrucción coherente de los 4 escenarios conservando la correlación Dixon-Coles
+            if calibrado_splits:
+                dc_corr = prob_btts_dc - (p_h_scores_dc * p_a_scores_dc)
+                p_btts_cand = (p_h_scores_final * p_a_scores_final) + dc_corr
+
+                btts_emp_parts = []
+                if h_btts is not None:
+                    btts_emp_parts.append(float(h_btts) / 100.0)
+                if a_btts is not None:
+                    btts_emp_parts.append(float(a_btts) / 100.0)
+                if btts_emp_parts and min(n_eff_h, n_eff_a) >= 2:
+                    p_btts_emp = sum(btts_emp_parts) / len(btts_emp_parts)
+                    w_b = min(0.20, 0.025 * min(n_eff_h, n_eff_a))
+                    p_btts_cand = (1.0 - w_b) * p_btts_cand + w_b * p_btts_emp
+
+                # Límites probabilísticos de Fréchet para garantizar que los 4 escenarios sean >= 0 y sumen 1.0
+                lower_f = max(0.01, p_h_scores_final + p_a_scores_final - 0.995)
+                upper_f = max(lower_f, min(p_h_scores_final, p_a_scores_final) - 0.005)
+                p_btts_final = min(upper_f, max(lower_f, p_btts_cand))
+                p_only_h_final = max(0.0, p_h_scores_final - p_btts_final)
+                p_only_a_final = max(0.0, p_a_scores_final - p_btts_final)
+                p_00_final = max(0.0, 1.0 - p_btts_final - p_only_h_final - p_only_a_final)
+                tot_4 = p_btts_final + p_only_h_final + p_only_a_final + p_00_final
+                if tot_4 > 0:
+                    p_btts_final /= tot_4
+                    p_only_h_final /= tot_4
+                    p_only_a_final /= tot_4
+                    p_00_final /= tot_4
+                p_h_scores_final = p_btts_final + p_only_h_final
+                p_a_scores_final = p_btts_final + p_only_a_final
+
+        # Redondeo exacto a 1 decimal garantizando suma exacta = 100.0% en los 4 escenarios
+        ambos_pct = round(p_btts_final * 100.0, 1)
+        solo_loc_pct = round(p_only_h_final * 100.0, 1)
+        solo_vis_pct = round(p_only_a_final * 100.0, 1)
+        ninguno_pct = round(max(0.0, 100.0 - ambos_pct - solo_loc_pct - solo_vis_pct), 1)
+        # Ajuste de residuo mínimo si la suma supera 100.0 por redondeo
+        diff_100 = round(100.0 - (ambos_pct + solo_loc_pct + solo_vis_pct + ninguno_pct), 1)
+        if diff_100 != 0:
+            ambos_pct = round(max(0.0, ambos_pct + diff_100), 1)
+
+        btts_no_pct = round(100.0 - ambos_pct, 1)
+        p_loc_anota_pct = round(min(99.9, ambos_pct + solo_loc_pct), 1)
+        p_vis_anota_pct = round(min(99.9, ambos_pct + solo_vis_pct), 1)
+
+        loc_lbl = str((btts_context or {}).get("home_name") or "Local")
+        vis_lbl = str((btts_context or {}).get("away_name") or "Visitante")
+        esc_map = [
+            ("AMBOS_ANOTAN", f"Ambos equipos anotan ({ambos_pct}%)", ambos_pct),
+            ("SOLO_LOCAL", f"Solo anota {loc_lbl} ({solo_loc_pct}%)", solo_loc_pct),
+            ("SOLO_VISITA", f"Solo anota {vis_lbl} ({solo_vis_pct}%)", solo_vis_pct),
+            ("NINGUNO_0_0", f"Ninguno anota • 0-0 ({ninguno_pct}%)", ninguno_pct),
+        ]
+        dom_code, dom_label, dom_pct = max(esc_map, key=lambda x: x[2])
+
+        btts_escenarios = {
+            "ambos_anotan_pct": ambos_pct,
+            "ambos_no_anotan_pct": btts_no_pct,
+            "solo_local_pct": solo_loc_pct,
+            "solo_visita_pct": solo_vis_pct,
+            "ninguno_0_0_pct": ninguno_pct,
+            "prob_local_anota_pct": p_loc_anota_pct,
+            "prob_visita_anota_pct": p_vis_anota_pct,
+            "escenario_dominante_codigo": dom_code,
+            "escenario_dominante": dom_label,
+            "escenario_dominante_pct": dom_pct,
+            "btts_dixon_coles_base_pct": round(prob_btts_dc * 100.0, 1),
+            "calibrado_con_metricas_reales": calibrado_splits,
+            "metricas_reales": metricas_reales_btts,
+        }
 
         return {
             "1X2": {
@@ -16106,9 +16323,10 @@ class SportsAnalyticsEngine:
                 "under": round(prob_under_1_5 * 100, 2)
             },
             "btts": {
-                "yes": round(prob_btts * 100, 2),
-                "no": round((1.0 - prob_btts) * 100, 2)
+                "yes": ambos_pct,
+                "no": btts_no_pct
             },
+            "btts_escenarios": btts_escenarios,
             "fair_odds": {
                 "1": round(1.0 / prob_h, 2) if prob_h > 0.01 else 99.0,
                 "X": round(1.0 / prob_d, 2) if prob_d > 0.01 else 99.0,
@@ -16254,11 +16472,21 @@ class SportsAnalyticsEngine:
         a_stat = cls.get_team_stats(away, code, before_date=fecha_partido)
 
         lh, la, fouls = cls.derive_team_ratings(home, away, code, before_date=fecha_partido)
-        probs = cls.evaluate_match_probabilities(lh, la)
+        probs = cls.evaluate_match_probabilities(
+            lh,
+            la,
+            btts_context={
+                "home_name": home,
+                "away_name": away,
+                "home_stat": h_stat,
+                "away_stat": a_stat,
+            },
+        )
         p1x2 = probs["1X2"]
         pGoles = probs["over_under_2_5"]
         pGoles15 = probs["over_under_1_5"]
         pBtts = probs["btts"]
+        btts_escenarios = probs.get("btts_escenarios") or {}
 
         p1X = round(p1x2["1"] + p1x2["X"], 1)
         pX2 = round(p1x2["X"] + p1x2["2"], 1)
@@ -17564,7 +17792,8 @@ class SportsAnalyticsEngine:
             "btts": {
                 "value": int(round(pBtts["yes"])), "valor": int(round(pBtts["yes"])),
                 "tipo_dato": goals_tipo_dato, "fuente": goals_fuente, "muestra_n": muestra_comb, "confianza": goals_conf,
-                "no_value": int(round(pBtts["no"])), "prob_pct": btts_rec_prob, "league_avg": l_avg["btts"], "unit": "%", "recommended": btts_rec_line
+                "no_value": int(round(pBtts["no"])), "prob_pct": btts_rec_prob, "league_avg": l_avg["btts"], "unit": "%", "recommended": btts_rec_line,
+                "escenarios": btts_escenarios,
             },
             "avg_goals": {
                 "value": round(suma_xg, 2) if tiene_datos_parciales else None,
@@ -17883,6 +18112,7 @@ class SportsAnalyticsEngine:
 
         return {
             "probabilidades": probs,
+            "btts_escenarios": btts_escenarios,
             "key_probabilities": key_probabilities,
             "metricas_unificadas": metricas_unificadas,
             "dobles_oportunidades": {
@@ -28264,6 +28494,7 @@ def create_app() -> Flask:
             "estado_calendario": CalendarSyncService.get_fixture_overlay(target_fix),
             "jornada": target_fix.get("jornada"),
             "probabilidades": analisis["probabilidades"],
+            "btts_escenarios": analisis.get("btts_escenarios", {}),
             "key_probabilities": analisis.get("key_probabilities", {}),
             "metricas_unificadas": analisis.get("metricas_unificadas", {}),
             "dobles_oportunidades": analisis["dobles_oportunidades"],
