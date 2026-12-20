@@ -125,6 +125,22 @@
         .toast-notification.show { visibility: visible; opacity: 1; bottom: 45px; }
         .tab-active { background-color: #1e293b; color: #00d084; border-color: #00d084; }
         .nav-tab-main.nav-activo { background-color: rgba(2, 44, 34, 0.8); color: #00d084; border-color: #00d084; font-weight: 900; }
+        @keyframes pxFadeSlideUp {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes pxBarShimmer {
+            0% { background-position: -200% 0; }
+            100% { background-position: 200% 0; }
+        }
+        .px-fade-in { animation: pxFadeSlideUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+        .px-card-alive { transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease; }
+        .px-card-alive:hover { transform: translateY(-2px); border-color: rgba(0, 230, 118, 0.55); box-shadow: 0 10px 26px -10px rgba(0, 230, 118, 0.22); }
+        .px-bar-fill {
+            transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+            background-size: 200% 100%;
+            animation: pxBarShimmer 4.5s linear infinite;
+        }
     </style>
 </head>
 
@@ -1946,10 +1962,15 @@
             const over15Val = kp.over_1_5?.value != null ? Math.round(kp.over_1_5.value) : Math.round(parseFloat(pGoles15.over || 78));
             const under35Val = kp.over_1_5?.under_3_5 != null ? Math.round(kp.over_1_5.under_3_5) : Math.round(parseFloat(pGoles35.under || Math.min(89, Math.max(58, 95 - avgGoalsVal * 8))));
 
-            const bttsVal = kp.btts?.value != null ? Math.round(kp.btts.value) : Math.round(parseFloat(pBtts.yes || 58));
-            const bttsNoVal = kp.btts?.no_value != null ? Math.round(kp.btts.no_value) : Math.max(12, 100 - bttsVal);
-            const bttsRec = kp.btts?.recommended || ((bttsVal >= 55 && lh >= 1.15 && la >= 1.05) ? 'Ambos anotan: Sí' : 'Ambos anotan: No');
-            const bttsProb = kp.btts?.prob_pct != null ? Math.round(kp.btts.prob_pct) : Math.min(86, Math.max(72, bttsRec.includes('Sí') ? bttsVal + 10 : bttsNoVal + 10));
+            const bttsEsc = item.btts_escenarios || item.probabilidades?.btts_escenarios || kp.btts?.escenarios || {};
+            const bttsVal = bttsEsc.ambos_anotan_pct != null ? Math.round(bttsEsc.ambos_anotan_pct) : (kp.btts?.value != null ? Math.round(kp.btts.value) : Math.round(parseFloat(pBtts.yes || 50)));
+            const bttsNoVal = bttsEsc.ambos_no_anotan_pct != null ? Math.round(bttsEsc.ambos_no_anotan_pct) : Math.max(1, 100 - bttsVal);
+            // Regla estricta de mayoría: nunca contradecir el porcentaje mayoritario
+            const bttsRec = bttsVal >= 50 ? 'Ambos anotan: Sí' : 'Ambos anotan: No';
+            const bttsProb = bttsVal >= 50 ? bttsVal : bttsNoVal;
+            const bttsLeadTxt = bttsEsc.escenario_dominante
+                ? `${bttsEsc.escenario_dominante} · Gol Local ${Math.round(bttsEsc.prob_local_anota_pct ?? bttsVal)}% / Visita ${Math.round(bttsEsc.prob_visita_anota_pct ?? bttsVal)}%`
+                : `Proyección: ${lh.toFixed(2)} vs ${la.toFixed(2)} goles esperados`;
 
             const mu = item.metricas_unificadas || {};
             const _resolveNum = (uObj, kpObj) => {
@@ -1981,8 +2002,8 @@
             const shotsOTH = shotsOTInsuf ? null : (_resolveSide(mu.avg_shots_on_target, kp.avg_shots_on_target, 'home', locAnt.tiros_puerta_prom) ?? Math.round((avgShotsOTVal * 0.54) * 10) / 10);
             const shotsOTA = shotsOTInsuf ? null : (_resolveSide(mu.avg_shots_on_target, kp.avg_shots_on_target, 'away', visAnt.tiros_puerta_prom) ?? Math.round((avgShotsOTVal - shotsOTH) * 10) / 10);
 
-            const recGoals = kp.avg_goals?.recommended || (avgGoalsVal >= 2.85 ? 'Más de 2.5 goles' : (avgGoalsVal <= 1.98 ? 'Menos de 2.5 goles' : (avgGoalsVal <= 2.32 ? 'Menos de 3.5 goles' : 'Más de 1.5 goles')));
-            const probGoals = kp.avg_goals?.prob_pct != null ? Math.round(kp.avg_goals.prob_pct) : (recGoals.includes('2.5') ? Math.max(over25Val, under25Val) + 8 : (recGoals.includes('3.5') ? under35Val : over15Val));
+            const recGoals = kp.avg_goals?.recommended || (avgGoalsVal >= 3.30 ? 'Más de 3.5 goles' : (avgGoalsVal >= 2.55 ? 'Más de 2.5 goles' : (avgGoalsVal <= 1.85 ? 'Menos de 2.5 goles' : (avgGoalsVal <= 2.20 ? 'Menos de 3.5 goles' : 'Más de 1.5 goles'))));
+            const probGoals = kp.avg_goals?.prob_pct != null ? Math.round(kp.avg_goals.prob_pct) : (recGoals.includes('3.5') && recGoals.includes('Más') ? Math.round(kp.over_3_5?.value ?? 50) : (recGoals.includes('2.5') ? (recGoals.includes('Menos') ? under25Val : over25Val) : (recGoals.includes('3.5') ? under35Val : over15Val)));
 
             let recCards = cardsInsuf ? 'Datos insuficientes' : (mu.avg_cards?.recommended || kp.avg_cards?.recommended_efectivo || (kp.avg_cards?.recommended !== 'Datos insuficientes' ? kp.avg_cards?.recommended : kp.avg_cards?.recommended_modelado));
             if (!cardsInsuf && (!recCards || recCards === 'Datos insuficientes')) {
@@ -2033,7 +2054,8 @@
                 btts: {
                     val: bttsVal, no: bttsNoVal,
                     avg: kp.btts?.league_avg ?? lAvg.btts,
-                    rec: bttsRec, prob: bttsProb
+                    rec: bttsRec, prob: bttsProb,
+                    leadTxt: bttsLeadTxt
                 },
                 corners_totals: {
                     rec: recCorners, prob: probCorners,
@@ -2147,7 +2169,7 @@
                     barWidth: Math.min(96, Math.max(45, m.goals_totals?.prob || m.avg_goals.prob)),
                     barColor: (m.goals_totals?.rec || m.avg_goals.rec).includes('Menos') ? 'bg-[#38bdf8]' : 'bg-[#00d054]',
                     avgLabel: `${m.goals_totals?.avg_over_25 || 56}% Over 2.5`,
-                    diffText: `Consenso 3 IA: ${m.goals_totals?.rec || m.avg_goals.rec}`
+                    diffText: `Proyección: ${m.avg_goals.val} goles (${locName} ${m.avg_goals.home} · ${visName} ${m.avg_goals.away})`
                 },
                 {
                     cat: 'goals',
@@ -2156,13 +2178,13 @@
                     badgeColor: m.btts.rec.includes('Sí') ? 'bg-emerald-500/15 text-[#00e676] border-emerald-500/40' : 'bg-sky-500/15 text-sky-300 border-sky-500/40',
                     icon: `<i class="fa-solid fa-arrows-left-right text-emerald-400 text-lg"></i>`,
                     displayVal: `${m.btts.prob}%`,
-                    displayLabel: `Selección: ${m.btts.rec}`,
+                    displayLabel: `Veredicto: ${m.btts.rec}`,
                     splitLeft: `Sí anotan ambos: <strong>${m.btts.val}%</strong>`,
                     splitRight: `No anotan ambos: <strong>${m.btts.no}%</strong>`,
                     barWidth: Math.min(96, Math.max(45, m.btts.prob)),
                     barColor: m.btts.rec.includes('Sí') ? 'bg-[#00d054]' : 'bg-[#38bdf8]',
-                    avgLabel: `${m.btts.avg}%`,
-                    diffText: `Consenso 3 IA: ${m.btts.rec}`
+                    avgLabel: `${m.btts.avg}% liga`,
+                    diffText: m.btts.leadTxt || `Splits Casa/Visita aplicados`
                 },
                 {
                     cat: 'goals',
@@ -2194,7 +2216,7 @@
                     barWidth: Math.min(96, Math.max(45, m.corners_totals?.prob || m.avg_corners.prob)),
                     barColor: (m.corners_totals?.rec || m.avg_corners.rec).includes('Menos') ? 'bg-[#38bdf8]' : 'bg-[#00d054]',
                     avgLabel: `${m.avg_corners.avg} córners`,
-                    diffText: `Consenso 3 IA: ${m.corners_totals?.rec || m.avg_corners.rec}`
+                    diffText: `Proyección splits: ${m.avg_corners.val} córners totales`
                 },
                 {
                     cat: 'corners',
@@ -2258,7 +2280,7 @@
                     barWidth: Math.min(96, Math.max(45, m.avg_shots.prob)),
                     barColor: 'bg-[#00d054]',
                     avgLabel: `${m.avg_shots.avg} tiros`,
-                    diffText: `Consenso 3 IA: ${m.avg_shots.rec}`
+                    diffText: `Media de liga: ${m.avg_shots.avg} remates`
                 },
                 {
                     cat: 'shots',
@@ -2273,7 +2295,7 @@
                     barWidth: Math.min(96, Math.max(45, m.avg_shots_ot.prob)),
                     barColor: 'bg-[#00d054]',
                     avgLabel: `${m.avg_shots_ot.avg} al arco`,
-                    diffText: `Consenso 3 IA: ${m.avg_shots_ot.rec}`
+                    diffText: `Media de liga: ${m.avg_shots_ot.avg} al arco`
                 }
             ];
 
@@ -2311,7 +2333,7 @@
                         <div>
                             <h4 class="text-base sm:text-lg font-outfit font-extrabold text-white m-0 tracking-tight flex items-center gap-2">
                                 <span>Probabilidades clave</span>
-                                <span class="text-xs font-normal text-slate-400">(Promedios reales y selección calculada por las 3 IAs)</span>
+                                <span class="text-xs font-normal text-slate-400">(Splits Casa/Visita y métricas verificadas del partido)</span>
                             </h4>
                             <p class="text-[11px] text-slate-400 m-0 mt-0.5">
                                 Selección principal del partido: <strong class="text-[#00e676] font-mono">${selPrincipal}</strong>
@@ -2326,7 +2348,7 @@
                     <!-- Grilla Organizada de 9 Tarjetas Directas (3 Goles, 2 Córners, 2 Tarjetas, 2 Remates) -->
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         ${cards.map(c => `
-                            <div data-kp-cat="${c.cat}" class="oddster-kp-card bg-[#141821] border border-slate-800/90 hover:border-emerald-500/40 rounded-2xl p-4 space-y-2.5 shadow-lg transition">
+                            <div data-kp-cat="${c.cat}" class="oddster-kp-card px-card-alive bg-[#141821] border border-slate-800/90 hover:border-emerald-500/40 rounded-2xl p-4 space-y-2.5 shadow-lg">
                                 <div class="flex items-center justify-between gap-2">
                                     <span class="text-xs font-bold text-slate-200">${c.title}</span>
                                     <span class="text-[9px] font-mono font-extrabold px-2 py-0.5 rounded-md border ${c.badgeColor}">${c.badge}</span>
@@ -2343,11 +2365,11 @@
                                     <div class="text-right">${c.splitRight}</div>
                                 </div>
                                 <div class="w-full bg-slate-800/90 h-1.5 rounded-full overflow-hidden">
-                                    <div class="${c.barColor} h-full rounded-full transition-all duration-500" style="width: ${c.barWidth}%"></div>
+                                    <div class="${c.barColor} h-full rounded-full px-bar-fill" style="width: ${c.barWidth}%"></div>
                                 </div>
-                                <div class="flex items-center justify-between text-[11px] pt-0.5">
+                                <div class="flex items-center justify-between text-[11px] pt-0.5 gap-2 flex-wrap">
                                     <span class="text-slate-400 font-medium">Media de liga: <strong class="text-[#84cc16] font-mono ml-1">${c.avgLabel}</strong></span>
-                                    <span class="text-[10px] font-mono text-emerald-400 font-bold">${c.diffText}</span>
+                                    <span class="text-[10px] font-mono text-emerald-400 font-bold text-right">${c.diffText}</span>
                                 </div>
                             </div>
                         `).join('')}
@@ -2465,7 +2487,7 @@
                 let rawProbAlt = n1.probabilidad ?? (item.pronostico_principal && item.pronostico_principal.probabilidad);
                 let probAlt = rawProbAlt != null ? String(rawProbAlt).replace('%', '') : Math.max(dobles["1X"] || 75, dobles["X2"] || 75);
                 let cuotaAlt = (Math.round(100.0 / Math.max(5, parseFloat(probAlt) || 84) * 100) / 100).toFixed(2);
-                let razonAlt = n1.rol || "Selección base calculada por probabilidad estadística y modelo xG.";
+                let razonAlt = (item.pronostico_principal && item.pronostico_principal.stat_projection_label) || n1.rol || `${m.avg_goals.val} goles esperados (${loc} ${m.avg_goals.home} · ${vis} ${m.avg_goals.away})`;
                 const hora = item.hora_utc || (item.fecha || "").split(" ")[1] || "14:00";
 
                 html += `
@@ -3062,7 +3084,7 @@
                 const bloqueadoDestacado = (!esVipCarrusel && idx >= 3);
 
                 html += `
-                    <div class="min-w-[270px] max-w-[270px] bg-cardDark border ${bloqueadoDestacado ? 'border-amber-500/30' : 'border-cardBorder'} rounded-2xl p-4 flex flex-col justify-between shadow-xl flex-shrink-0 relative overflow-hidden">
+                    <div class="min-w-[270px] max-w-[270px] bg-cardDark border ${bloqueadoDestacado ? 'border-amber-500/30' : 'border-cardBorder'} rounded-2xl p-4 flex flex-col justify-between shadow-xl flex-shrink-0 relative overflow-hidden px-card-alive">
                         <div>
                             <div class="flex items-center justify-between gap-1.5 mb-2">
                                 ${bloqueadoDestacado
@@ -3171,6 +3193,34 @@
                         if (dJson && dJson.success && dJson.partido) {
                             item = dJson.partido;
                             window._detallePartidoCache[matchId] = item;
+                            // Sincronizar el Pick Principal y datos frescos con el carrusel y la lista lateral (única fuente de verdad)
+                            if (Array.isArray(window.globalDestacadosMemoria)) {
+                                const idxD = window.globalDestacadosMemoria.findIndex(x => String(x.id_partido) === String(matchId));
+                                if (idxD >= 0) {
+                                    window.globalDestacadosMemoria[idxD] = {
+                                        ...window.globalDestacadosMemoria[idxD],
+                                        pronostico_principal: item.pronostico_principal,
+                                        organizacion_stakazos: item.organizacion_stakazos,
+                                        probabilidades: item.probabilidades,
+                                        btts_escenarios: item.btts_escenarios,
+                                    };
+                                    if (typeof renderizarCarrusel === 'function') renderizarCarrusel(window.globalDestacadosMemoria);
+                                }
+                            }
+                            if (window.globalTodosPartidos) {
+                                for (const lKey in window.globalTodosPartidos) {
+                                    const arrL = window.globalTodosPartidos[lKey] || [];
+                                    const idxL = arrL.findIndex(x => String(x.id_partido) === String(matchId));
+                                    if (idxL >= 0) {
+                                        arrL[idxL] = {
+                                            ...arrL[idxL],
+                                            pronostico_principal: item.pronostico_principal,
+                                            organizacion_stakazos: item.organizacion_stakazos,
+                                        };
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                 } catch (eDet) {
@@ -3261,19 +3311,16 @@
                         </div>
                     </div>
 
-                    <!-- TARJETA DESTACADA ESTILO ODDSTER + METODOLOGÍA CUANTITATIVA -->
-                    <div class="bg-gradient-to-r from-[#091914] via-[#0d171e] to-[#0a1618] border border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
+                    <!-- TARJETA DESTACADA PICK PRINCIPAL -->
+                    <div class="bg-gradient-to-r from-[#091914] via-[#0d171e] to-[#0a1618] border border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3 px-fade-in">
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-900/50 pb-3">
                             <div>
                                 <div class="flex items-center gap-2 flex-wrap">
                                     <span class="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded bg-emerald-950 text-[#00e676] border border-emerald-500/40">
-                                        <i class="fa-solid fa-bolt mr-1"></i> SEÑAL PRINCIPAL DEL MOTOR
+                                        <i class="fa-solid fa-bolt mr-1"></i> PICK PRINCIPAL
                                     </span>
                                     <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-                                        Pick Principal
-                                    </span>
-                                    <span class="text-[10px] font-mono text-emerald-400">
-                                        <i class="fa-solid fa-shield-halved mr-1"></i>${esc(item.pronostico_principal?.signal_hash || 'ODD-VERIFIED')}
+                                        ${esc(item.pronostico_principal?.tipster_model || 'Análisis Verificado')}
                                     </span>
                                 </div>
                                 <div class="text-lg sm:text-2xl font-outfit font-black text-white mt-1.5">
@@ -3283,23 +3330,23 @@
                             <div class="flex items-center gap-4 self-end sm:self-center">
                                 <div class="text-right">
                                     <div class="text-2xl sm:text-3xl font-outfit font-black text-[#00e676] leading-none">
-                                        ${esc(item.pronostico_principal?.probabilidad || '84%')}
+                                        ${esc(item.pronostico_principal?.probabilidad || '80%')}
                                     </div>
-                                    <span class="text-[10px] text-slate-400 font-semibold">Confidence</span>
+                                    <span class="text-[10px] text-slate-400 font-semibold">Confianza</span>
                                 </div>
                                 <div class="bg-[#131f28] border border-emerald-500/40 px-3.5 py-2 rounded-xl text-center">
                                     <span class="text-[9px] text-slate-400 font-mono block uppercase">Promedio Real</span>
-                                    <span class="text-sm font-mono font-black text-emerald-300">${esc(item.pronostico_principal?.stat_projection_label || 'Piso verificado')}</span>
+                                    <span class="text-sm font-mono font-black text-emerald-300">${esc(item.pronostico_principal?.stat_projection_label || 'Dato verificado')}</span>
                                 </div>
                             </div>
                         </div>
 
                         <div class="w-full bg-slate-800/90 h-2 rounded-full overflow-hidden">
-                            <div class="bg-gradient-to-r from-emerald-500 to-[#00e676] h-full rounded-full" style="width: ${parseInt(String(item.pronostico_principal?.probabilidad || '82').replace(/[^0-9]/g, ''), 10) || 82}%"></div>
+                            <div class="bg-gradient-to-r from-emerald-500 via-[#00e676] to-emerald-400 h-full rounded-full px-bar-fill" style="width: ${parseInt(String(item.pronostico_principal?.probabilidad || '80').replace(/[^0-9]/g, ''), 10) || 80}%"></div>
                         </div>
 
                         <p class="text-xs text-slate-200 m-0 leading-relaxed">
-                            ${esc(item.pronostico_principal?.justificacion || 'El piso estadístico respalda esta selección sin forzar líneas extremas.')}
+                            ${esc(item.pronostico_principal?.justificacion || `${item.local} vs ${item.visitante}: ${item.pronostico_principal?.stat_projection_label || ''}`)}
                         </p>
 
                         <!-- Consenso de 5 Columnas de los Modelos Cuantitativos Mundiales -->
@@ -3393,27 +3440,64 @@
                         </div>
                     </div>
 
-                    ${esVip ? `
-                    <!-- PANEL CONSENSO TRIPLE IA COMPACTO (SOLO VEREDICTO Y PROBABILIDAD) -->
-                    <div class="bg-gradient-to-r from-blue-950/50 via-purple-950/40 to-emerald-950/50 border border-cyan-800/40 rounded-2xl p-4 shadow-xl">
+                    ${esVip ? (() => {
+                        const cIA = item.consenso_triple_ia || item.consenso_dual_ia || {};
+                        const rv = cIA.respuestas_en_vivo || {};
+                        const pickSync = item.pronostico_principal?.seleccion || cIA.seleccion_final_consenso || 'Selección recomendada';
+                        const probSync = item.pronostico_principal?.probabilidad || cIA.probabilidad_consenso || '80%';
+                        const badgeIA = (nom, okLive) => `
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold border ${okLive ? 'bg-emerald-950/80 text-accentGreen border-emerald-500/50' : 'bg-slate-900 text-slate-400 border-slate-700'}">
+                                <span class="w-1.5 h-1.5 rounded-full ${okLive ? 'bg-accentGreen animate-pulse' : 'bg-slate-500'}"></span>${nom}${okLive ? ' EN VIVO' : ''}
+                            </span>`;
+                        return `
+                    <!-- PANEL CONSENSO TRIPLE IA EN VIVO (GEMINI + DEEPSEEK + GROK) -->
+                    <div class="bg-gradient-to-r from-blue-950/50 via-purple-950/40 to-emerald-950/50 border border-cyan-800/40 rounded-2xl p-4 shadow-xl space-y-3 px-fade-in">
                         <div class="flex items-center justify-between flex-wrap gap-3">
                             <div class="flex items-center gap-2.5">
-                                <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping"></span>
+                                <span class="w-2.5 h-2.5 rounded-full ${cIA.en_vivo ? 'bg-accentGreen' : 'bg-cyan-400'} animate-ping"></span>
                                 <div>
-                                    <span class="text-[10px] font-mono uppercase text-cyan-300 block font-bold">Consenso Triple IA (Gemini • DeepSeek • Grok)</span>
-                                    <div class="text-xs sm:text-sm font-bold text-slate-200 flex items-center gap-1.5 mt-0.5">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="text-[10px] font-mono uppercase text-cyan-300 font-bold">Auditoría Triple IA</span>
+                                        ${badgeIA('Gemini', Boolean(rv.gemini))}
+                                        ${badgeIA('DeepSeek', Boolean(rv.deepseek))}
+                                        ${badgeIA('Grok', Boolean(rv.grok))}
+                                    </div>
+                                    <div class="text-xs sm:text-sm font-bold text-slate-200 flex items-center gap-1.5 mt-1">
                                         <i class="fa-solid fa-check-double text-accentGreen"></i>
-                                        <span>Veredicto Consensuado por las 3 IA:</span>
-                                        <strong class="text-white font-black ml-1" id="ia-veredicto-text">${esc(item.pronostico_principal?.seleccion || item.consenso_dual_ia?.seleccion_final_consenso || 'Selección recomendada')}</strong>
+                                        <span>Veredicto sincronizado con Pick Principal:</span>
+                                        <strong class="text-white font-black ml-1" id="ia-veredicto-text">${esc(pickSync)}</strong>
                                     </div>
                                 </div>
                             </div>
                             <div class="bg-emerald-950/80 border border-lime-500/40 px-3.5 py-1.5 rounded-xl text-right">
-                                <span class="text-xs sm:text-sm font-mono font-black text-lime-400" id="ia-probabilidad-text">${esc(item.pronostico_principal?.probabilidad || '82%')} Probabilidad</span>
+                                <span class="text-xs sm:text-sm font-mono font-black text-lime-400" id="ia-probabilidad-text">${esc(probSync)}</span>
                             </div>
                         </div>
-                    </div>
-                    ` : `
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
+                            <div class="bg-baseDark/80 border border-blue-500/25 rounded-xl p-3 space-y-1">
+                                <div class="text-[10px] font-black uppercase text-blue-300 flex items-center justify-between">
+                                    <span>${esc(cIA.gemini_rol || 'Gemini • Cuantitativo')}</span>
+                                    ${rv.gemini ? '<span class="text-[9px] text-accentGreen font-mono">● LIVE</span>' : ''}
+                                </div>
+                                <p class="text-[11px] text-slate-200 leading-relaxed m-0">${esc(cIA.gemini_tesis || '')}</p>
+                            </div>
+                            <div class="bg-baseDark/80 border border-purple-500/25 rounded-xl p-3 space-y-1">
+                                <div class="text-[10px] font-black uppercase text-purple-300 flex items-center justify-between">
+                                    <span>${esc(cIA.deepseek_rol || 'DeepSeek • Lógico')}</span>
+                                    ${rv.deepseek ? '<span class="text-[9px] text-accentGreen font-mono">● LIVE</span>' : ''}
+                                </div>
+                                <p class="text-[11px] text-slate-200 leading-relaxed m-0">${esc(cIA.deepseek_razonamiento || '')}</p>
+                            </div>
+                            <div class="bg-baseDark/80 border border-emerald-500/25 rounded-xl p-3 space-y-1">
+                                <div class="text-[10px] font-black uppercase text-emerald-300 flex items-center justify-between">
+                                    <span>${esc(cIA.grok_rol || 'Grok • Riesgo')}</span>
+                                    ${rv.grok ? '<span class="text-[9px] text-accentGreen font-mono">● LIVE</span>' : ''}
+                                </div>
+                                <p class="text-[11px] text-slate-200 leading-relaxed m-0">${esc(cIA.grok_auditoria || '')}</p>
+                            </div>
+                        </div>
+                    </div>`;
+                    })() : `
                     <!-- BLOQUEO VIP CONSENSO TRIPLE IA COMPACTO -->
                     <div class="bg-gradient-to-r from-blue-950/30 via-purple-950/20 to-emerald-950/30 border border-amber-500/30 rounded-2xl p-4 shadow-xl flex items-center justify-between flex-wrap gap-3">
                         <div class="flex items-center gap-3">
@@ -3456,7 +3540,7 @@
                                 <div class="text-white font-medium">xG Proyectado: <strong class="text-accentGreen">${pil.pilar_1_volumen_ofensivo?.xg_proyectado_local ?? '--'}</strong> vs <strong class="text-accentGreen">${pil.pilar_1_volumen_ofensivo?.xg_proyectado_visitante ?? '--'}</strong></div>
                                 <div class="text-[11px] text-slate-300">Remates: <span class="font-mono text-cyan-300 font-bold">${pil.pilar_1_volumen_ofensivo?.tiros_a_puerta || ''}</span></div>
                                 <div class="text-[10px] text-slate-400 font-mono">${pil.pilar_1_volumen_ofensivo?.corners_proyectados || ''}</div>
-                                <div class="text-[10px] text-slate-400 italic pt-1 border-t border-cardBorder/40 leading-snug">Generación esperada en área rival y balance de peligro ofensivo.</div>
+                                <div class="text-[10px] text-slate-400 pt-1 border-t border-cardBorder/40 leading-snug">Calculado con splits reales de Casa vs. Visita.</div>
                             </div>
 
                             <!-- Pilar 2: Gratis con explicación pedagógica completa -->
@@ -3498,10 +3582,10 @@
                             ${esVip ? `
                                 <div class="bg-baseDark border border-cardBorder p-3 rounded-xl space-y-1.5">
                                     <span class="text-[10px] text-slate-400 uppercase font-black block flex items-center gap-1"><i class="fa-solid fa-diagram-project text-cyan-400"></i> Estilo de partido y mercado de goles</span>
-                                    <div class="text-slate-300 font-medium">Estilo: ${pil.pilar_6_compatibilidad_tactica?.estilo || 'Transición ofensiva y presión escalonada'}</div>
-                                    <div class="text-cyan-400 font-mono text-[11px]">${pil.pilar_7_micromercados_friccion?.tarjetas_proyectadas || 'Línea de tarjetas calculada por índice de fricción'}</div>
-                                    <div class="text-amber-400 font-mono text-[11px] font-bold">${(pil.pilar_7_micromercados_friccion?.verde_seguro || stks.micromercado_oro?.mercado) ? 'Mercado Sugerido: ' + (pil.pilar_7_micromercados_friccion?.verde_seguro || stks.micromercado_oro?.mercado) : 'Mercado de alta probabilidad validado'}</div>
-                                    <div class="text-[10px] text-slate-400 italic pt-1 border-t border-cardBorder/40 leading-snug">Lectura del estilo de partido según el xG proyectado por el modelo.</div>
+                                    <div class="text-slate-300 font-medium">Estilo: ${pil.pilar_6_compatibilidad_tactica?.estilo || 'Ritmo equilibrado según xG proyectado'}</div>
+                                    <div class="text-cyan-400 font-mono text-[11px]">${pil.pilar_7_micromercados_friccion?.tarjetas_proyectadas || 'Sin proyección disciplinaria disponible'}</div>
+                                    <div class="text-amber-400 font-mono text-[11px] font-bold">${(pil.pilar_7_micromercados_friccion?.verde_seguro || stks.micromercado_oro?.mercado) ? 'Mercado Sugerido: ' + (pil.pilar_7_micromercados_friccion?.verde_seguro || stks.micromercado_oro?.mercado) : 'Sin micromercado adicional'}</div>
+                                    <div class="text-[10px] text-slate-400 pt-1 border-t border-cardBorder/40 leading-snug">Perfil de ritmo y disciplina según promedios verificados.</div>
                                 </div>
                             ` : `
                                 <div class="bg-baseDark border border-amber-500/30 p-3.5 rounded-xl flex flex-col justify-between items-center text-center">
@@ -3530,11 +3614,6 @@
                         </div>
 
                         ${renderizarTermometroRachaHtml(item)}
-                    </div>
-
-                    <!-- 2.3 DESGLOSE EXACTO: AMBOS ANOTAN (4 ESCENARIOS + CAPACIDAD DE ANOTACIÓN) -->
-                    <div class="border-t border-cardBorder/60 pt-4">
-                        ${renderizarEscenariosBttsHtml(item)}
                     </div>
 
                     <!-- 2.5 ESTRUCTURA ODDSTER: PROBABILIDADES CLAVE (KEY PROBABILITIES) -->
@@ -5275,144 +5354,6 @@
                 if (window._top3LockedKeys.has(`${l.trim().toLowerCase()}|${v.trim().toLowerCase()}`)) return true;
             }
             return false;
-        }
-
-        function renderizarEscenariosBttsHtml(item) {
-            const escB = item.btts_escenarios
-                || (item.probabilidades && item.probabilidades.btts_escenarios)
-                || (item.key_probabilities && item.key_probabilities.btts && item.key_probabilities.btts.escenarios)
-                || null;
-
-            // Fallback matemático Poisson puro si se está viendo un resumen antiguo sin btts_escenarios
-            let ambosPct, soloLocPct, soloVisPct, ningunoPct, bttsNoPct, pLocAnota, pVisAnota, domCode, domLabel, metReal, calibrado;
-            if (escB && escB.ambos_anotan_pct != null) {
-                ambosPct = Number(escB.ambos_anotan_pct);
-                soloLocPct = Number(escB.solo_local_pct);
-                soloVisPct = Number(escB.solo_visita_pct);
-                ningunoPct = Number(escB.ninguno_0_0_pct);
-                bttsNoPct = Number(escB.ambos_no_anotan_pct ?? (100 - ambosPct));
-                pLocAnota = Number(escB.prob_local_anota_pct ?? (ambosPct + soloLocPct));
-                pVisAnota = Number(escB.prob_visita_anota_pct ?? (ambosPct + soloVisPct));
-                domCode = escB.escenario_dominante_codigo || '';
-                domLabel = escB.escenario_dominante || '';
-                metReal = escB.metricas_reales || {};
-                calibrado = Boolean(escB.calibrado_con_metricas_reales);
-            } else {
-                const lh = Number(item.parametros_xg?.lambda_home ?? 1.35);
-                const la = Number(item.parametros_xg?.lambda_away ?? 1.15);
-                const pL = 1 - Math.exp(-lh);
-                const pV = 1 - Math.exp(-la);
-                ambosPct = Math.round(pL * pV * 1000) / 10;
-                soloLocPct = Math.round(pL * (1 - pV) * 1000) / 10;
-                soloVisPct = Math.round((1 - pL) * pV * 1000) / 10;
-                ningunoPct = Math.max(0, Math.round((100 - ambosPct - soloLocPct - soloVisPct) * 10) / 10);
-                bttsNoPct = Math.round((100 - ambosPct) * 10) / 10;
-                pLocAnota = Math.round(pL * 1000) / 10;
-                pVisAnota = Math.round(pV * 1000) / 10;
-                domCode = (ambosPct >= soloLocPct && ambosPct >= soloVisPct && ambosPct >= ningunoPct)
-                    ? 'AMBOS_ANOTAN'
-                    : (soloLocPct >= soloVisPct && soloLocPct >= ningunoPct ? 'SOLO_LOCAL' : (soloVisPct >= ningunoPct ? 'SOLO_VISITA' : 'NINGUNO_0_0'));
-                domLabel = domCode === 'AMBOS_ANOTAN' ? `Ambos anotan (${ambosPct}%)`
-                    : (domCode === 'SOLO_LOCAL' ? `Solo anota ${item.local} (${soloLocPct}%)`
-                    : (domCode === 'SOLO_VISITA' ? `Solo anota ${item.visitante} (${soloVisPct}%)` : `0-0 (${ningunoPct}%)`));
-                metReal = {};
-                calibrado = false;
-            }
-
-            const locN = esc(item.local || 'Local');
-            const visN = esc(item.visitante || 'Visitante');
-            const esBttsSi = ambosPct >= 50.0;
-
-            const fmtPct = (v) => (v != null && !Number.isNaN(Number(v))) ? `${Number(v).toFixed(1)}%` : '—';
-            const cardBorder = (code, activeCls) => domCode === code ? `${activeCls} ring-1 ring-inset` : 'border-cardBorder/80';
-
-            const hasMetLoc = metReal && (metReal.local_clean_sheet_pct != null || metReal.local_fts_pct != null);
-            const hasMetVis = metReal && (metReal.visita_clean_sheet_pct != null || metReal.visita_fts_pct != null);
-
-            const metStripHtml = (hasMetLoc || hasMetVis) ? `
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
-                    ${hasMetLoc ? `
-                    <div class="bg-cardDark/70 border border-emerald-500/20 rounded-xl px-3 py-2 text-[10px] font-mono flex flex-wrap items-center justify-between gap-1.5">
-                        <span class="text-emerald-300 font-bold">🏠 ${locN}${metReal.local_usa_split_casa ? ' (Casa)' : ''} · ${metReal.muestra_local || 0}p</span>
-                        <span class="text-slate-300">Arco en 0: <strong class="text-white">${fmtPct(metReal.local_clean_sheet_pct)}</strong> · Sin gol: <strong class="text-white">${fmtPct(metReal.local_fts_pct)}</strong> · BTTS: <strong class="text-emerald-300">${fmtPct(metReal.local_btts_pct)}</strong></span>
-                    </div>` : ''}
-                    ${hasMetVis ? `
-                    <div class="bg-cardDark/70 border border-cyan-500/20 rounded-xl px-3 py-2 text-[10px] font-mono flex flex-wrap items-center justify-between gap-1.5">
-                        <span class="text-cyan-300 font-bold">✈️ ${visN}${metReal.visita_usa_split_fuera ? ' (Visita)' : ''} · ${metReal.muestra_visita || 0}p</span>
-                        <span class="text-slate-300">Arco en 0: <strong class="text-white">${fmtPct(metReal.visita_clean_sheet_pct)}</strong> · Sin gol: <strong class="text-white">${fmtPct(metReal.visita_fts_pct)}</strong> · BTTS: <strong class="text-cyan-300">${fmtPct(metReal.visita_btts_pct)}</strong></span>
-                    </div>` : ''}
-                </div>` : '';
-
-            return `
-                <div class="space-y-3">
-                    <div class="flex items-center justify-between flex-wrap gap-2">
-                        <h4 class="text-xs font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1.5 m-0">
-                            <i class="fa-solid fa-arrows-left-right text-emerald-400"></i> Desglose Exacto: Ambos Anotan (4 Escenarios)
-                        </h4>
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="text-[10px] font-mono font-black px-2.5 py-0.5 rounded border ${esBttsSi ? 'bg-emerald-950/80 text-accentGreen border-emerald-500/40' : 'bg-sky-950/80 text-sky-300 border-sky-500/40'}">
-                                ${esBttsSi ? `BTTS SÍ: ${ambosPct.toFixed(1)}%` : `BTTS NO: ${bttsNoPct.toFixed(1)}%`}
-                            </span>
-                            <span class="text-[10px] font-mono text-slate-400 bg-baseDark px-2 py-0.5 rounded border border-cardBorder/70">
-                                ${calibrado ? 'Poisson + Dixon-Coles + Splits Reales' : 'Poisson + Dixon-Coles'}
-                            </span>
-                        </div>
-                    </div>
-
-                    <!-- Probabilidad individual de anotar al menos 1 gol -->
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div class="bg-baseDark/90 border border-cardBorder rounded-xl p-3 space-y-1.5">
-                            <div class="flex items-center justify-between text-[11px]">
-                                <span class="font-bold text-slate-200 truncate">⚽ ${locN} anota ≥ 1 gol</span>
-                                <span class="font-mono font-black text-accentGreen">${pLocAnota.toFixed(1)}%</span>
-                            </div>
-                            <div class="w-full bg-cardDark rounded-full h-2 overflow-hidden border border-cardBorder/60">
-                                <div class="bg-gradient-to-r from-emerald-500 to-lime-400 h-2 rounded-full" style="width: ${Math.min(100, Math.max(4, pLocAnota))}%"></div>
-                            </div>
-                        </div>
-                        <div class="bg-baseDark/90 border border-cardBorder rounded-xl p-3 space-y-1.5">
-                            <div class="flex items-center justify-between text-[11px]">
-                                <span class="font-bold text-slate-200 truncate">⚽ ${visN} anota ≥ 1 gol</span>
-                                <span class="font-mono font-black text-cyan-400">${pVisAnota.toFixed(1)}%</span>
-                            </div>
-                            <div class="w-full bg-cardDark rounded-full h-2 overflow-hidden border border-cardBorder/60">
-                                <div class="bg-gradient-to-r from-blue-500 to-cyan-400 h-2 rounded-full" style="width: ${Math.min(100, Math.max(4, pVisAnota))}%"></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Los 4 escenarios exactos (suman 100%) -->
-                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                        <div class="bg-baseDark/95 border ${cardBorder('AMBOS_ANOTAN', 'border-emerald-500/70 ring-emerald-500/30')} rounded-xl p-3 text-center space-y-1">
-                            <div class="text-[10px] font-black uppercase text-emerald-400">⚽⚽ Ambos Anotan</div>
-                            <div class="text-xl font-black font-mono text-white">${ambosPct.toFixed(1)}%</div>
-                            <div class="text-[10px] text-slate-400">BTTS Sí (1-1, 2-1...)</div>
-                        </div>
-                        <div class="bg-baseDark/95 border ${cardBorder('SOLO_LOCAL', 'border-cyan-500/70 ring-cyan-500/30')} rounded-xl p-3 text-center space-y-1">
-                            <div class="text-[10px] font-black uppercase text-cyan-400 truncate">🏠 Solo ${locN}</div>
-                            <div class="text-xl font-black font-mono text-white">${soloLocPct.toFixed(1)}%</div>
-                            <div class="text-[10px] text-slate-400">Local gana en 0 (1-0, 2-0...)</div>
-                        </div>
-                        <div class="bg-baseDark/95 border ${cardBorder('SOLO_VISITA', 'border-blue-500/70 ring-blue-500/30')} rounded-xl p-3 text-center space-y-1">
-                            <div class="text-[10px] font-black uppercase text-blue-400 truncate">✈️ Solo ${visN}</div>
-                            <div class="text-xl font-black font-mono text-white">${soloVisPct.toFixed(1)}%</div>
-                            <div class="text-[10px] text-slate-400">Visita gana en 0 (0-1, 0-2...)</div>
-                        </div>
-                        <div class="bg-baseDark/95 border ${cardBorder('NINGUNO_0_0', 'border-amber-500/70 ring-amber-500/30')} rounded-xl p-3 text-center space-y-1">
-                            <div class="text-[10px] font-black uppercase text-amber-400">🔒 Ninguno (0-0)</div>
-                            <div class="text-xl font-black font-mono text-white">${ningunoPct.toFixed(1)}%</div>
-                            <div class="text-[10px] text-slate-400">Empate sin goles</div>
-                        </div>
-                    </div>
-
-                    <div class="flex items-center justify-between flex-wrap gap-2 text-[10px] text-slate-400 bg-baseDark/60 border border-cardBorder/60 rounded-xl px-3 py-2">
-                        <span>📌 Escenario dominante: <strong class="text-white">${esc(domLabel)}</strong></span>
-                        <span class="font-mono">BTTS No total = Solo Local + Solo Visita + 0-0 = <strong class="text-sky-300">${bttsNoPct.toFixed(1)}%</strong></span>
-                    </div>
-
-                    ${metStripHtml}
-                </div>
-            `;
         }
 
         function renderizarTermometroRachaHtml(item) {

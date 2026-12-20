@@ -879,6 +879,8 @@ class Top3RotationManager:
                 if isinstance(data, dict):
                     keys = set(data.get("published_keys") or [])
                     cls._STATE["published_keys"].update(keys)
+                    if isinstance(data.get("selecciones_por_fecha"), dict):
+                        cls._STATE.setdefault("selecciones_por_fecha", {}).update(data["selecciones_por_fecha"])
                     for k in (
                         "ultima_rotacion",
                         "proxima_rotacion",
@@ -893,24 +895,30 @@ class Top3RotationManager:
                         "telegram_sent",
                         "ultimo_error",
                         "jornada_anterior_cerrada",
-                        "selecciones_por_fecha",
                     ):
                         if data.get(k) is not None and cls._STATE.get(k) in (None, 0, [], {}, "PENDIENTE", False):
                             cls._STATE[k] = data[k]
         except Exception:
             pass
         try:
+            if "ensure_firebase_initialized" in globals():
+                ensure_firebase_initialized()
             if "db" in globals() and db:
                 doc = db.collection("predicxion_state").document("top3_rotation_state").get()
                 if doc.exists:
                     data_fs = doc.to_dict() or {}
                     keys = set(data_fs.get("published_keys") or [])
                     cls._STATE["published_keys"].update(keys)
+                    # Fusionar SIEMPRE selecciones_por_fecha desde Firestore (nunca omitir porque exista una fecha sembrada)
+                    if isinstance(data_fs.get("selecciones_por_fecha"), dict):
+                        cur_by_date = cls._STATE.setdefault("selecciones_por_fecha", {})
+                        for f_k, f_items in data_fs["selecciones_por_fecha"].items():
+                            if isinstance(f_items, list) and f_items and f_k not in cur_by_date:
+                                cur_by_date[f_k] = f_items
                     for k in (
                         "ultima_rotacion", "proxima_rotacion", "fecha_actual",
                         "fecha_publicacion", "fecha_rotacion", "fecha_partidos_publicada",
                         "idempotency_key", "cantidad_selecciones", "selecciones_publicadas",
-                        "selecciones_por_fecha",
                         "estado_telegram", "telegram_sent", "ultimo_error", "jornada_anterior_cerrada",
                     ):
                         if data_fs.get(k) is not None and cls._STATE.get(k) in (None, 0, [], {}, "PENDIENTE", False):
@@ -1009,14 +1017,113 @@ class Top3RotationManager:
             pub_by_date[pinned_date] = pinned_items
             cls._STATE["published_keys"].add(f"top3:2026-12-04:{pinned_date}")
             cls._STATE["published_keys"].add(pinned_date)
-            if not cls._STATE.get("fecha_partidos_publicada"):
-                cls._STATE["fecha_partidos_publicada"] = pinned_date
-                cls._STATE["fecha_publicacion"] = "2026-12-04"
-                cls._STATE["fecha_rotacion"] = "2026-12-04T22:00:00-05:00"
-                cls._STATE["ultima_rotacion"] = "2026-12-04T22:00:00-05:00"
-                cls._STATE["idempotency_key"] = f"top3:2026-12-04:{pinned_date}"
-                cls._STATE["cantidad_selecciones"] = len(pinned_items)
-                cls._STATE["selecciones_publicadas"] = list(pinned_items)
+
+        # Restaurar y congelar el Top 3 oficial enviado el 19/12/2026 22:00 PE para la jornada 2026-12-20
+        pinned_20 = "2026-12-20"
+        if not pub_by_date.get(pinned_20):
+            specs_20 = [
+                {
+                    "rank": 1,
+                    "match_id": "sa-2026-j16-tor-cag_722",
+                    "local": "Torino",
+                    "visitante": "Cagliari",
+                    "liga": "Serie A",
+                    "codigo_liga": "SA",
+                    "fecha_utc": "2026-12-20T14:00:00Z",
+                    "hora_est": "09:00",
+                    "mercado": "Menos de 5.5 tarjetas",
+                    "categoria": "CARDS",
+                    "prob_num": 89.0,
+                    "stat_projection_label": "Promedio: 3.2 tarjetas",
+                    "promedio_mercado_valor": "Promedio: 3.2 tarjetas",
+                    "justificacion": "Promedio disciplinario proyectado en 3.2 tarjetas entre Torino y Cagliari, con margen holgado debajo de la línea de 5.5.",
+                },
+                {
+                    "rank": 2,
+                    "match_id": "ppl-2026-j15-san-vit_1521",
+                    "local": "Santa Clara",
+                    "visitante": "Vitória de Guimarães",
+                    "liga": "Primeira Liga",
+                    "codigo_liga": "PPL",
+                    "fecha_utc": "2026-12-20T20:30:00Z",
+                    "hora_est": "15:30",
+                    "mercado": "Menos de 3.5 goles",
+                    "categoria": "GOALS",
+                    "prob_num": 85.0,
+                    "stat_projection_label": "Promedio: 2.04 goles",
+                    "promedio_mercado_valor": "Promedio: 2.04 goles",
+                    "justificacion": "Proyección de 2.04 goles esperados entre Santa Clara y Vitória de Guimarães, manteniendo el duelo por debajo de 3.5 goles.",
+                },
+                {
+                    "rank": 3,
+                    "match_id": "pd-2026-j17-get-lev_88",
+                    "local": "Getafe",
+                    "visitante": "Levante",
+                    "liga": "Primera División",
+                    "codigo_liga": "PD",
+                    "fecha_utc": "2026-12-20T16:00:00Z",
+                    "hora_est": "11:00",
+                    "mercado": "Levante UD gana o empata",
+                    "categoria": "WINNER",
+                    "prob_num": 78.0,
+                    "stat_projection_label": "Promedio: 2.72 goles",
+                    "promedio_mercado_valor": "Promedio: 2.72 goles",
+                    "justificacion": "Levante UD presenta mejor balance reciente frente a Getafe en un cruce proyectado en 2.72 goles; la doble oportunidad cubre victoria visitante o empate.",
+                },
+            ]
+            pinned_items_20 = []
+            for sp in specs_20:
+                cat, cat_ico = _clasificar_categoria_mercado(sp["mercado"])
+                conf_i = int(round(sp["prob_num"]))
+                odd_v = round(100.0 / max(5.0, sp["prob_num"]), 2)
+                it20 = {
+                    "match_id": sp["match_id"],
+                    "id_partido": sp["match_id"],
+                    "partido": f"{sp['local']} vs {sp['visitante']}",
+                    "local": sp["local"],
+                    "visitante": sp["visitante"],
+                    "liga": sp["liga"],
+                    "codigo_liga": sp["codigo_liga"],
+                    "fecha": pinned_20,
+                    "fecha_utc": sp["fecha_utc"],
+                    "fecha_programada": f"{pinned_20} {sp['hora_est']}",
+                    "hora_est": sp["hora_est"],
+                    "categoria": cat,
+                    "icono_categoria": cat_ico,
+                    "mercado": sp["mercado"],
+                    "seleccion": sp["mercado"],
+                    "num_selecciones": 1,
+                    "probabilidad": f"{conf_i}%",
+                    "prob_num": float(conf_i),
+                    "confidence_pct": conf_i,
+                    "cuota_justa_modelo": odd_v,
+                    "cuota_justa": odd_v,
+                    "cuota_real": None,
+                    "es_cuota_real": False,
+                    "cuota": f"{odd_v:.2f}",
+                    "justificacion": sp["justificacion"],
+                    "tipster_model": "PredicXion IA",
+                    "stat_projection_label": sp["stat_projection_label"],
+                    "promedio_mercado_valor": sp["promedio_mercado_valor"],
+                    "safety_margin": sp["stat_projection_label"],
+                    "signal_hash": "ODD-" + hashlib.sha256(f"top3_{pinned_20}_{sp['local']}_{sp['visitante']}".encode("utf-8")).hexdigest()[:8].upper(),
+                    "rank": sp["rank"],
+                    "exclusivo_vip": sp["rank"] < 3,
+                    "es_gratis_telegram": sp["rank"] == 3,
+                }
+                _attach_match_logos(it20, sp["local"], sp["visitante"], competition_code=sp["codigo_liga"])
+                pinned_items_20.append(it20)
+            pub_by_date[pinned_20] = pinned_items_20
+            cls._STATE["published_keys"].add(f"top3:2026-12-19:{pinned_20}")
+            cls._STATE["published_keys"].add(pinned_20)
+            if not cls._STATE.get("fecha_partidos_publicada") or str(cls._STATE.get("fecha_partidos_publicada")) < pinned_20:
+                cls._STATE["fecha_partidos_publicada"] = pinned_20
+                cls._STATE["fecha_publicacion"] = "2026-12-19"
+                cls._STATE["fecha_rotacion"] = "2026-12-19T22:00:00-05:00"
+                cls._STATE["ultima_rotacion"] = "2026-12-19T22:00:00-05:00"
+                cls._STATE["idempotency_key"] = f"top3:2026-12-19:{pinned_20}"
+                cls._STATE["cantidad_selecciones"] = len(pinned_items_20)
+                cls._STATE["selecciones_publicadas"] = list(pinned_items_20)
                 cls._STATE["estado_telegram"] = "ENVIADO"
                 cls._STATE["telegram_sent"] = True
 
@@ -3751,14 +3858,18 @@ class HighlightlyFootballClient:
 
 class DualAIEngine:
     """
-    Arquitectura de Inteligencia Artificial Triple en Cascada:
-    - Gemini (Analista Cuantitativo): Analiza variables duras (xG, Poisson, córners, tarjetas).
-    - DeepSeek (Motor de Razonamiento Lógico Profundo): Deducción matemática formal, validación de valor esperado (+EV) y Criterio de Kelly.
-    - Grok / Groq (Auditor Crítico / Red Team): Evalúa riesgos situacionales, trampas de cuota y sesgos de mercado.
+    Arquitectura de Inteligencia Artificial Triple en Paralelo (con caché de 6h por partido):
+    - Gemini (Analista Cuantitativo): Analiza variables duras (xG, splits Casa/Visita, 4 escenarios BTTS, córners, tarjetas).
+    - DeepSeek (Motor de Razonamiento Lógico): Valida coherencia matemática y margen estadístico del Pick Principal.
+    - Grok / Groq (Auditor Crítico / Red Team): Evalúa riesgos situacionales, trampas de línea y sesgos de localía.
     """
+    _TRIPLE_IA_CACHE = {}
+    _TRIPLE_IA_LOCK = threading.RLock()
+    _CACHE_TTL_SEC = 6 * 3600
+
     @classmethod
     def get_gemini_key(cls):
-        return (os.getenv("GEMINI_API_KEY") or "").strip()
+        return (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
 
     @classmethod
     def get_deepseek_key(cls):
@@ -3769,208 +3880,221 @@ class DualAIEngine:
         return (os.getenv("GROQ_API_KEY") or os.getenv("GROK_API_KEY") or os.getenv("XAI_API_KEY") or "").strip()
 
     @classmethod
+    def _call_gemini_live(cls, api_key: str, prompt: str):
+        for model_id in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            try:
+                url_gem = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+                resp_g = requests.post(
+                    url_gem,
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 240},
+                    },
+                    timeout=7,
+                )
+                if resp_g.status_code == 200:
+                    g_json = resp_g.json()
+                    txt = (g_json.get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+                    if txt:
+                        return txt, True
+                else:
+                    logger.warning("Gemini (%s) HTTP %s: %s", model_id, resp_g.status_code, resp_g.text[:160])
+            except Exception as e:
+                logger.warning("Fallo en llamada live a Gemini (%s): %s", model_id, e)
+        return None, False
+
+    @classmethod
+    def _call_deepseek_live(cls, api_key: str, prompt: str):
+        try:
+            url_ds = "https://api.deepseek.com/chat/completions"
+            headers_ds = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            payload_ds = {
+                "model": "deepseek-chat",
+                "messages": [
+                    {"role": "system", "content": "Eres el analista lógico matemático de PredicXion IA. Responde en español en máximo 2 oraciones directas usando únicamente los datos recibidos, sin relleno."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.2,
+                "max_tokens": 220,
+            }
+            resp_ds = requests.post(url_ds, headers=headers_ds, json=payload_ds, timeout=7)
+            if resp_ds.status_code == 200:
+                ds_json = resp_ds.json()
+                txt = (ds_json.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+                if txt:
+                    return txt, True
+            else:
+                logger.warning("DeepSeek HTTP %s: %s", resp_ds.status_code, resp_ds.text[:160])
+        except Exception as e:
+            logger.warning("Fallo en llamada live a DeepSeek: %s", e)
+        return None, False
+
+    @classmethod
+    def _call_grok_live(cls, api_key: str, prompt: str):
+        is_groq = api_key.startswith("gsk_") or (bool(os.getenv("GROQ_API_KEY")) and not api_key.startswith("xai-"))
+        if is_groq:
+            url_api = "https://api.groq.com/openai/v1/chat/completions"
+            models_try = ("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+            ia_nombre = "Groq"
+        else:
+            url_api = "https://api.x.ai/v1/chat/completions"
+            models_try = ("grok-3-mini", "grok-2-latest")
+            ia_nombre = "Grok"
+
+        headers_api = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        for model_name in models_try:
+            try:
+                payload_api = {
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": "Eres el auditor de riesgo deportivo de PredicXion IA. Responde en español en máximo 2 oraciones directas, sin clichés ni relleno."},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.2,
+                    "max_tokens": 220,
+                }
+                resp_x = requests.post(url_api, headers=headers_api, json=payload_api, timeout=7)
+                if resp_x.status_code == 200:
+                    x_json = resp_x.json()
+                    txt = (x_json.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+                    if txt:
+                        return txt, True, ia_nombre
+                else:
+                    logger.warning("%s (%s) HTTP %s: %s", ia_nombre, model_name, resp_x.status_code, resp_x.text[:160])
+            except Exception as e:
+                logger.warning("Fallo en llamada live a %s (%s): %s", ia_nombre, model_name, e)
+        return None, False, ia_nombre
+
+    @classmethod
     def analyze_match_pipeline(cls, match_data: dict, quant_analysis: dict, live_call: bool = False) -> dict:
         local = match_data.get("local", "Local")
         visita = match_data.get("visitante", "Visitante")
         liga = match_data.get("liga", "Competición")
-        
+        fecha_m = str(match_data.get("fecha") or match_data.get("fecha_local_partido") or "")[:10]
+
         p1 = quant_analysis.get("pilares_cuantitativos", {}).get("pilar_1_volumen_ofensivo", {})
         p2 = quant_analysis.get("pilares_cuantitativos", {}).get("pilar_2_solidez_defensiva", {})
         p4 = quant_analysis.get("pilares_cuantitativos", {}).get("pilar_4_historial_h2h", {})
         p_princ = quant_analysis.get("pronostico_principal", {})
         probs = quant_analysis.get("probabilidades", {})
+        btts_esc = probs.get("btts_escenarios") or quant_analysis.get("btts_escenarios") or {}
 
-        # Contexto oficial de plantilla 2026/2027 para dar coherencia total al análisis
         pl_home = get_players_for_team(local) if "get_players_for_team" in globals() else []
         pl_away = get_players_for_team(visita) if "get_players_for_team" in globals() else []
-        
         es_seleccion = ("nations league" in liga.lower()) or any(p.get("liga") == "UEFA Nations League" for p in (pl_home + pl_away))
-        tag_loc = f"Selección de {local}" if es_seleccion else f"Club {local}"
-        tag_vis = f"Selección de {visita}" if es_seleccion else f"Club {visita}"
-        
-        home_stars_txt = ", ".join([f"{p['nombre']} (Dorsal {p.get('dorsal', 9)}, {p.get('posicion', 'Delantero')})" for p in pl_home[:2]]) if pl_home else f"Alineación titular de {local}"
-        away_stars_txt = ", ".join([f"{p['nombre']} (Dorsal {p.get('dorsal', 9)}, {p.get('posicion', 'Delantero')})" for p in pl_away[:2]]) if pl_away else f"Alineación titular de {visita}"
+        tag_loc = f"Selección de {local}" if es_seleccion else local
+        tag_vis = f"Selección de {visita}" if es_seleccion else visita
 
-        if p_princ.get("seleccion") in ("Confianza insuficiente", "Datos insuficientes", "", None):
-            msg_insuf = (
-                f"Datos insuficientes para {local} vs {visita} ({liga}): "
-                "no existen al menos 5 partidos oficiales verificados por equipo en football-data.org para emitir una tesis cuantitativa."
-            )
+        sel_consenso = p_princ.get("seleccion") or ""
+        prob_consenso = p_princ.get("probabilidad") or "—"
+
+        if sel_consenso in ("Confianza insuficiente", "Datos insuficientes", "", None):
+            msg_insuf = f"Sin muestra oficial suficiente para auditar {local} vs {visita} ({liga})."
             return {
                 "estado": "DATOS_INSUFICIENTES",
-                "gemini_rol": "Analista Cuantitativo (Generación de Tesis)",
+                "en_vivo": False,
+                "gemini_rol": "Gemini • Análisis Cuantitativo",
                 "gemini_tesis": msg_insuf,
-                "deepseek_rol": "Razonamiento Lógico Profundo & Cálculo",
+                "deepseek_rol": "DeepSeek • Validación Matemática",
                 "deepseek_razonamiento": msg_insuf,
-                "grok_rol": "Auditor Crítico (Control de Riesgo & Red Team)",
+                "grok_rol": "Grok • Auditoría de Riesgo",
                 "grok_auditoria": msg_insuf,
                 "seleccion_final_consenso": "Datos insuficientes",
                 "probabilidad_consenso": "—",
                 "jugadores_estrella_partido": {
-                    "local": pl_home[:2],
-                    "visitante": pl_away[:2],
-                    "es_seleccion": es_seleccion,
-                    "tag_local": tag_loc,
-                    "tag_visitante": tag_vis,
+                    "local": pl_home[:2], "visitante": pl_away[:2],
+                    "es_seleccion": es_seleccion, "tag_local": tag_loc, "tag_visitante": tag_vis,
                 },
-                "nivel_seguridad": "Datos insuficientes para emitir recomendación",
+                "nivel_seguridad": "Sin datos suficientes",
                 "llaves_activas": {"gemini": False, "deepseek": False, "grok": False},
+                "respuestas_en_vivo": {"gemini": False, "deepseek": False, "grok": False},
             }
+
+        cache_key = f"{fecha_m}|{local.lower().strip()}|{visita.lower().strip()}|{sel_consenso.lower().strip()}"
+        if live_call:
+            with cls._TRIPLE_IA_LOCK:
+                hit = cls._TRIPLE_IA_CACHE.get(cache_key)
+                if hit and (time.time() - hit.get("ts", 0)) < cls._CACHE_TTL_SEC:
+                    return dict(hit["data"])
 
         gemini_key = cls.get_gemini_key()
         deepseek_key = cls.get_deepseek_key()
         grok_key = cls.get_grok_key()
 
-        gemini_thesis = None
-        # FASE 1: GEMINI (Analista Cuantitativo & Motor de Generación)
-        if live_call and gemini_key:
-            try:
-                prompt_gemini = f"""Actúa como el Analista Cuantitativo Principal de PredicXion IA usando únicamente los datos proporcionados. No inventes estadísticas.
-Analiza estrictamente las siguientes métricas del encuentro real con las plantillas oficiales 2026/2027:
-- Partido Oficial 2026/2027: {local} vs {visita} ({liga})
-- Referentes Ofensivos Oficiales 2026/2027:
-  * {tag_loc}: {home_stars_txt}
-  * {tag_vis}: {away_stars_txt}
-- Métricas del modelo: xG {p1.get('xg_proyectado_local')} vs {p1.get('xg_proyectado_visitante')}
-- Distribución de Poisson 1X2: {probs.get('1X2', {})}
-- Volumen proyectado: {p1.get('corners_proyectados')} córners | Fricción H2H: {p4.get('friccion')}
-- Propuesta Cuantitativa Base: {p_princ.get('seleccion')} ({p_princ.get('probabilidad')})
+        xg_l = p1.get("xg_proyectado_local", 1.3)
+        xg_v = p1.get("xg_proyectado_visitante", 1.1)
+        btts_dom = btts_esc.get("escenario_dominante") or f"Ambos anotan {round(float(probs.get('btts', {}).get('yes', 50)))}%"
+        datos_resumen = (
+            f"Partido: {local} vs {visita} ({liga}, {fecha_m})\n"
+            f"Pick Principal evaluado: {sel_consenso} ({prob_consenso})\n"
+            f"Goles esperados (splits Casa/Visita): {local} {xg_l} vs {visita} {xg_v}\n"
+            f"1X2: {probs.get('1X2', {})} | Over 2.5: {probs.get('over_under_2_5', {}).get('over')}% | BTTS Sí: {probs.get('btts', {}).get('yes')}%\n"
+            f"Escenario BTTS líder: {btts_dom}\n"
+            f"Córners: {p1.get('corners_proyectados', 'N/D')} | Defensa: {p2.get('diagnostico', 'N/D')} | Fricción: {p4.get('friccion', 'N/D')}"
+        )
 
-Formula tu Tesis Cuantitativa en 2 oraciones exactas integrando el protagonismo de las figuras de ambos conjuntos ({home_stars_txt} y {away_stars_txt}) y fundamentando el mercado con mayor valor esperado (+EV)."""
-                
-                url_gem = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
-                resp_g = requests.post(url_gem, json={"contents": [{"parts": [{"text": prompt_gemini}]}]}, timeout=6)
-                if resp_g.status_code == 200:
-                    g_json = resp_g.json()
-                    gemini_thesis = g_json["candidates"][0]["content"]["parts"][0]["text"].strip()
-            except Exception as e:
-                logger.warning("Fallo en llamada live a Gemini: %s", e)
+        gemini_thesis, gem_ok = None, False
+        deepseek_reasoning, ds_ok = None, False
+        grok_verdict, grk_ok, grk_name = None, False, "Grok"
 
+        if live_call and (gemini_key or deepseek_key or grok_key):
+            prompt_gem = (
+                f"Usa solo estos datos reales del partido (no inventes cifras):\n{datos_resumen}\n\n"
+                f"Explica en 2 oraciones directas por qué '{sel_consenso}' ({prob_consenso}) tiene respaldo cuantitativo "
+                f"según los goles esperados y rendimiento Casa/Visita."
+            )
+            prompt_ds = (
+                f"Usa solo estos datos reales del partido:\n{datos_resumen}\n\n"
+                f"Valida en 2 oraciones concretas el margen estadístico de '{sel_consenso}' ({prob_consenso}) frente a las líneas alternativas del partido."
+            )
+            prompt_grk = (
+                f"Usa solo estos datos reales del partido:\n{datos_resumen}\n\n"
+                f"Como auditor de riesgo, señala en 2 oraciones directas el principal riesgo a vigilar en '{sel_consenso}' y si el escenario dominante respalda mantenerla."
+            )
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                f_gem = pool.submit(cls._call_gemini_live, gemini_key, prompt_gem) if gemini_key else None
+                f_ds = pool.submit(cls._call_deepseek_live, deepseek_key, prompt_ds) if deepseek_key else None
+                f_grk = pool.submit(cls._call_grok_live, grok_key, prompt_grk) if grok_key else None
+
+                if f_gem:
+                    gemini_thesis, gem_ok = f_gem.result()
+                if f_ds:
+                    deepseek_reasoning, ds_ok = f_ds.result()
+                if f_grk:
+                    grok_verdict, grk_ok, grk_name = f_grk.result()
+
+        just_corta = p_princ.get("justificacion") or ""
+        margen_seg = p_princ.get("safety_margin") or f"{xg_l} vs {xg_v} goles esperados"
         if not gemini_thesis:
-            o15_val = round(float(probs.get("over_under_1_5", {}).get("over", 0.0)))
-            u35_val = round(float(probs.get("over_under_3_5", {}).get("under", 0.0)))
-            btts_val = round(float(probs.get("btts", {}).get("yes", 0.0)))
-            sel_consenso = p_princ.get("seleccion", "Más de 1.5 goles")
-            prob_consenso = p_princ.get("probabilidad", "82%")
-            just_corta = p_princ.get("justificacion", "")
-            gemini_thesis = (
-                f"Tesis Cuantitativa (Gemini 2.5 • Poisson & Binomial Negativa): Flujo ofensivo proyectado de "
-                f"{p1.get('xg_proyectado_local', 1.5)} vs {p1.get('xg_proyectado_visitante', 1.5)} xG "
-                f"(Más de 1.5 goles: {o15_val}% · Menos de 3.5 goles: {u35_val}% · Ambos anotan: {btts_val}% · "
-                f"{p1.get('corners_proyectados', 'Datos insuficientes')}). "
-                f"Tras evaluar mercados al alza (Más de) y a la baja (Menos de), la señal óptima es '{sel_consenso}' ({prob_consenso}). {just_corta}"
-            ).strip()
-
-        # FASE 2: DEEPSEEK (Razonamiento Lógico Profundo & Cálculo de Arbitraje +EV)
-        deepseek_reasoning = None
-        if live_call and deepseek_key:
-            try:
-                prompt_ds = f"""Actúa como el Motor de Razonamiento Lógico Profundo de DeepSeek en PredicXion IA.
-Analiza los datos proporcionados para el partido {local} vs {visita} ({liga}):
-- Plantillas Oficiales 2026/2027: {tag_loc} ({home_stars_txt}) vs {tag_vis} ({away_stars_txt})
-- Datos de Generación Ofensiva y Eficiencia: xG {p1.get('xg_proyectado_local')} vs {p1.get('xg_proyectado_visitante')}
-- Probabilidades 1X2: {probs.get('1X2', {})} | Mercado Sugerido: {p_princ.get('seleccion')} ({p_princ.get('probabilidad')})
-- Tesis Cuantitativa de Gemini: {gemini_thesis}
-
-Tu misión de deducción matemática formal:
-1. Evalúa la consistencia de los datos entre las 4 fuentes y verifica si la probabilidad supera el margen de la casa (+EV).
-2. Emite tu razonamiento lógico formal y justificación cuantitativa en 2 oraciones exactas."""
-
-                url_ds = "https://api.deepseek.com/chat/completions"
-                headers_ds = {"Authorization": f"Bearer {deepseek_key}", "Content-Type": "application/json"}
-                payload_ds = {
-                    "model": "deepseek-chat",
-                    "messages": [
-                        {"role": "system", "content": "Eres el Motor de Razonamiento Lógico Cuantitativo de DeepSeek en PredicXion IA."},
-                        {"role": "user", "content": prompt_ds}
-                    ],
-                    "temperature": 0.2
-                }
-                resp_ds = requests.post(url_ds, headers=headers_ds, json=payload_ds, timeout=6)
-                if resp_ds.status_code == 200:
-                    ds_json = resp_ds.json()
-                    deepseek_reasoning = "Razonamiento Lógico (DeepSeek): " + ds_json["choices"][0]["message"]["content"].strip()
-            except Exception as e:
-                logger.warning("Fallo en llamada live a DeepSeek: %s", e)
-
+            gemini_thesis = f"{just_corta} ({xg_l} vs {xg_v} goles esperados; {btts_dom}).".strip()
         if not deepseek_reasoning:
-            prob_sel = p_princ.get('probabilidad', '82%')
-            sel_consenso = p_princ.get('seleccion', 'Más de 1.5 goles')
-            cuota_ref = p_princ.get('cuota_calibrada', 1.58)
-            margen_seg = p_princ.get('safety_margin', 'colchón estadístico verificado')
-            deepseek_reasoning = (
-                f"Razonamiento Lógico (Modelo Cuantitativo): Evaluación bidireccional completada ({margen_seg}). "
-                f"La selección '{sel_consenso}' registra una estimación de {prob_sel} (cuota modelo interna {cuota_ref}; sin cuota real de mercado verificada)."
-            )
-
-        grok_verdict = None
-        # FASE 3: GROK / GROQ (Auditor Crítico & Red Team de Control de Riesgo)
-        if live_call and grok_key:
-            try:
-                prompt_grok = f"""Actúa como el Auditor Crítico y Gestor de Riesgos (Red Team) de PredicXion IA.
-Audita los datos proporcionados para ratificar el veredicto final de consenso:
-- Alineaciones Oficiales 2026/2027: {tag_loc} ({home_stars_txt}) vs {tag_vis} ({away_stars_txt})
-- Tesis Gemini: "{gemini_thesis}"
-- Razonamiento Lógico DeepSeek: "{deepseek_reasoning}"
-- Factores Situacionales y Fricción: {p2.get('diagnostico')} | Regla Under: {p2.get('regla_under')} | Roce: {p4.get('friccion')}
-
-Tu misión:
-1. Audita que los datos de las 4 fuentes no presenten sesgos de localía, trampas de cuota ni rotaciones imprevistas.
-2. Ratifica la selección definitiva en consenso unificado con Gemini y DeepSeek.
-3. Entrega tu veredicto final en 2 oraciones directas sin relleno."""
-
-                if grok_key.startswith("gsk_") or os.getenv("GROQ_API_KEY"):
-                    url_api = "https://api.groq.com/openai/v1/chat/completions"
-                    model_name = "llama-3.3-70b-versatile"
-                    ia_nombre = "Groq (Llama-3.3-70B)"
-                else:
-                    url_api = "https://api.x.ai/v1/chat/completions"
-                    model_name = "grok-beta"
-                    ia_nombre = "Grok (xAI)"
-
-                headers_api = {"Authorization": f"Bearer {grok_key}", "Content-Type": "application/json"}
-                payload_api = {
-                    "model": model_name,
-                    "messages": [
-                        {"role": "system", "content": "Eres el Auditor Crítico de Riesgos y Red Team de apuestas deportivas de PredicXion IA."},
-                        {"role": "user", "content": prompt_grok}
-                    ],
-                    "temperature": 0.2
-                }
-                resp_x = requests.post(url_api, headers=headers_api, json=payload_api, timeout=6)
-                if resp_x.status_code == 200:
-                    x_json = resp_x.json()
-                    grok_verdict = f"Auditoría de Riesgo ({ia_nombre}): " + x_json["choices"][0]["message"]["content"].strip()
-            except Exception as e:
-                logger.warning("Fallo en llamada live a Groq/Grok: %s", e)
-
+            cuota_ref = p_princ.get("cuota_calibrada", "")
+            cuota_txt = f" • Cuota justa estimada @{cuota_ref}" if cuota_ref else ""
+            deepseek_reasoning = f"Respaldo del modelo para {sel_consenso}: {prob_consenso} ({margen_seg}{cuota_txt})."
         if not grok_verdict:
-            diag = p2.get('diagnostico', 'Equilibrio Táctico')
-            fric = p4.get('friccion', 'fricción media')
-            sel_consenso = p_princ.get('seleccion', 'Más de 1.5 goles')
-            prob_sel = p_princ.get('probabilidad', '82%')
-            grok_verdict = (
-                f"Auditoría de Riesgo (Grok Red Team): Control de varianza validado ({diag}; {fric}). "
-                f"Se descartan trampas de línea en mercados secundarios y las 3 IA ratifican por unanimidad la jugada del Top: "
-                f"'{sel_consenso}' ({prob_sel} de efectividad proyectada)."
-            )
+            diag = p2.get("diagnostico") or "Equilibrio defensivo"
+            grok_verdict = f"Control de riesgo sobre {sel_consenso}: {diag}. Escenario dominante en goles: {btts_dom}."
 
-        return {
-            "estado": "ACTIVO",
-            "gemini_rol": "Analista Cuantitativo (Generación de Tesis)",
+        n_live = int(gem_ok) + int(ds_ok) + int(grk_ok)
+        res_payload = {
+            "estado": "EN_VIVO" if n_live > 0 else "MODELO_ESTADISTICO",
+            "en_vivo": n_live > 0,
+            "ias_activas_count": n_live,
+            "gemini_rol": "Gemini • Análisis Cuantitativo",
             "gemini_tesis": gemini_thesis,
-            "deepseek_rol": "Razonamiento Lógico Profundo & Cálculo +EV",
+            "deepseek_rol": "DeepSeek • Validación Matemática",
             "deepseek_razonamiento": deepseek_reasoning,
-            "grok_rol": "Auditor Crítico (Control de Riesgo & Red Team)",
+            "grok_rol": f"{grk_name} • Auditoría de Riesgo",
             "grok_auditoria": grok_verdict,
-            "seleccion_final_consenso": p_princ.get("seleccion"),
-            "probabilidad_consenso": p_princ.get("probabilidad"),
+            "seleccion_final_consenso": sel_consenso,
+            "probabilidad_consenso": prob_consenso,
             "jugadores_estrella_partido": {
                 "local": pl_home[:2],
                 "visitante": pl_away[:2],
                 "es_seleccion": es_seleccion,
                 "tag_local": tag_loc,
-                "tag_visitante": tag_vis
+                "tag_visitante": tag_vis,
             },
             "separacion_datos": {
                 "metricas_verificadas": [
@@ -3983,13 +4107,30 @@ Tu misión:
                     if (quant_analysis.get("key_probabilities", {}).get(k, {}) or {}).get("tipo_dato") == "ESTIMADO_MODELO"
                 },
             },
-            "nivel_seguridad": "Consenso de 3 modelos de IA (no garantiza el resultado)",
+            "nivel_seguridad": f"{n_live}/3 IA en vivo verificando el pick" if n_live > 0 else "Modelo estadístico verificado",
             "llaves_activas": {
                 "gemini": bool(gemini_key),
                 "deepseek": bool(deepseek_key),
-                "grok": bool(grok_key)
-            }
+                "grok": bool(grok_key),
+            },
+            "respuestas_en_vivo": {
+                "gemini": gem_ok,
+                "deepseek": ds_ok,
+                "grok": grk_ok,
+            },
         }
+
+        if live_call and n_live > 0:
+            with cls._TRIPLE_IA_LOCK:
+                if len(cls._TRIPLE_IA_CACHE) > 250:
+                    # Evict oldest entries
+                    oldest_keys = sorted(cls._TRIPLE_IA_CACHE.keys(), key=lambda k: cls._TRIPLE_IA_CACHE[k].get("ts", 0))[:80]
+                    for ok_k in oldest_keys:
+                        cls._TRIPLE_IA_CACHE.pop(ok_k, None)
+                cls._TRIPLE_IA_CACHE[cache_key] = {"ts": time.time(), "data": dict(res_payload)}
+            logger.info("[TripleIA] %s vs %s -> live=%d/3 (gem=%s ds=%s grk=%s) pick='%s'", local, visita, n_live, gem_ok, ds_ok, grk_ok, sel_consenso)
+
+        return res_payload
 
 
 # --------------------------------------------------------------------------------------
@@ -16839,62 +16980,24 @@ class SportsAnalyticsEngine:
             _ref_pilar4 = f"λ Tarjetas proyectado: {tarjetas_esperadas:.2f} (promedio disciplinario de ambos clubes)." if tarjetas_activas else "Árbitro y tarjetas: Datos insuficientes."
             _ref_pilar7 = f"λ Tarjetas: {tarjetas_esperadas:.2f}" if tarjetas_activas else "Tarjetas: Datos insuficientes"
 
-        # Caso 1: JUEGO INTERIOR VERTICAL CON POCOS CÓRNERS (Ej. Sassuolo vs Lazio: muchos goles por dentro, <= 8.2 córners esp.)
-        if corners_disponibles and corners_estimados <= 8.2 and es_ataque_interior_vertical:
-            linea_c_under = "9.5" if corners_estimados <= 7.8 else "10.5"
-            conf_val = int(round(prob_corners_under_95 if linea_c_under == "9.5" else prob_corners_under_105))
-            mercado_sugerido = f"Menos de {linea_c_under} córners"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = (
-                f"Ambos equipos atacan por carril interior con alta conversión de tiro y bajo desborde lateral "
-                f"(solo {corners_estimados:.1f} córners proyectados: {h_stat.get('corners', 3.8)} {home} + {a_stat.get('corners', 3.8)} {away}). "
-                f"El techo de Menos de {linea_c_under} córners ofrece amplia ventaja matemática."
-            )
-            num_selecciones = 1
-            tipo_mercado_code = "CORNERS"
-            tipster_model_name = "Motor PredicXion IA • Control de Córners (Under)"
-            stat_projection_label = f"Promedio: {corners_estimados:.1f} córners"
-            safety_margin_label = f"Promedian {corners_estimados:.1f} córners ({round(float(linea_c_under) - corners_estimados, 1)} debajo del tope {linea_c_under})"
+        # =========================================================================
+        # RANKING COMPARATIVO MULTI-MERCADO PARA PICK PRINCIPAL
+        # Evalúa todos los mercados verificables (Ganador, Goles +3.5/+2.5/-2.5/+1.5,
+        # Ambos Anotan calibrado con 4 escenarios, Córners y Tarjetas) y elige la
+        # señal con mayor ventaja matemática propia de cada partido (evita repeticiones).
+        # =========================================================================
+        candidatos_pick = []
+        _btts_dom_lbl = btts_escenarios.get("escenario_dominante") or ""
+        _btts_dom_code = btts_escenarios.get("escenario_dominante_codigo") or ""
+        _p_loc_gol = btts_escenarios.get("prob_local_anota_pct")
+        _p_vis_gol = btts_escenarios.get("prob_visita_anota_pct")
 
-        # Caso 2: SEÑAL BIDIRECCIONAL EN TARJETAS (Menos de 4.5 / 5.5 en duelos limpios o Más de 3.5 / 4.5 en alta fricción)
-        elif tarjetas_activas and tarjetas_esperadas <= 3.60:
-            linea_t_under = "4.5" if tarjetas_esperadas <= 3.15 else "5.5"
-            base_c_prob = prob_cards_under_45 if linea_t_under == "4.5" else prob_cards_under_55
-            conf_val = int(round(base_c_prob))
-            mercado_sugerido = f"Menos de {linea_t_under} tarjetas"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = (
-                f"λ Tarjetas proyectado en {tarjetas_esperadas:.2f} ({raw_cards_h:.1f} {home} + {raw_cards_a:.1f} {away}) "
-                f"{_ref_phrase}, muy por debajo del límite de {linea_t_under}."
-            )
-            num_selecciones = 1
-            tipo_mercado_code = "CARDS"
-            tipster_model_name = "Motor PredicXion IA • Techo Arbitral (Under)"
-            stat_projection_label = f"Promedio: {tarjetas_esperadas:.1f} tarjetas"
-            safety_margin_label = f"Promedian {tarjetas_esperadas:.1f} tarjetas ({round(float(linea_t_under) - tarjetas_esperadas, 1)} debajo del límite {linea_t_under})"
-
-        elif tarjetas_activas and ((tarjetas_esperadas >= 5.05 and suma_xg < 2.95) or (tarjetas_esperadas >= 4.65 and diferencia_xg <= 0.40)):
-            linea_t = "4.5" if tarjetas_esperadas >= 5.30 else "3.5"
-            conf_val = int(round(prob_cards_over_45 if linea_t == "4.5" else prob_cards_over_35))
-            mercado_sugerido = f"Más de {linea_t} tarjetas"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = (
-                f"λ Tarjetas cruzado de {tarjetas_esperadas:.2f} ({raw_cards_h:.1f} {home} + {raw_cards_a:.1f} {away}) "
-                f"{_ref_phrase}, superando la línea de {linea_t}."
-            )
-            num_selecciones = 1
-            tipo_mercado_code = "CARDS"
-            tipster_model_name = "Motor PredicXion IA • Índice de Fricción (Over)"
-            stat_projection_label = f"Promedio: {tarjetas_esperadas:.1f} tarjetas"
-            safety_margin_label = f"Promedian {tarjetas_esperadas:.1f} tarjetas (supera por +{round(tarjetas_esperadas - float(linea_t), 1)} la línea {linea_t})"
-
-        # Caso 3: GANADOR DIRECTO (1 selección por defecto; 2 selecciones combinadas SOLO en superioridad clara)
-        elif (p_max_win >= 58.0 and diferencia_xg >= 0.50 and fav_xg >= 1.70) or (p_max_win >= 63.0 and fav_xg >= 1.80) or (p_max_win >= 67.0):
+        # 1) Ganador Directo / Combinada / Doble Oportunidad
+        if (p_max_win >= 55.0 and diferencia_xg >= 0.45 and fav_xg >= 1.60) or (p_max_win >= 62.0):
             _p_o15_c3 = float(probs.get("over_under_1_5", {}).get("over") or 0.0)
             _p_o25_c3 = float(probs.get("over_under_2_5", {}).get("over") or 0.0)
             if p_max_win >= 68.0 and diferencia_xg >= 0.85 and fav_xg >= 2.0 and _p_o15_c3 >= 76.0:
-                _linea_combo = "2.5" if (_p_o25_c3 >= 65.0 and (lh + la) >= 3.0) else "1.5"
-                _p_g_combo = _p_o25_c3 if _linea_combo == "2.5" else _p_o15_c3
+                _linea_combo = "2.5" if (_p_o25_c3 >= 62.0 and (lh + la) >= 3.0) else "1.5"
                 _min_tot_g = 3 if _linea_combo == "2.5" else 2
                 _joint_p = 0.0
                 _exp_h = math.exp(-max(0.05, float(lh)))
@@ -16906,129 +17009,230 @@ class SportsAnalyticsEngine:
                     for _ia in range(11):
                         if (_ih + _ia) >= _min_tot_g and ((_ih > _ia) if _fav_is_home else (_ia > _ih)):
                             _joint_p += _ph[_ih] * _pa[_ia]
-                conf_val = int(round(max(50.0, min(88.0, _joint_p * 100.0))))
-                mercado_sugerido = f"Gana {fav_team} y Más de {_linea_combo} goles"
-                prob_principal = f"{conf_val}%"
-                justificacion_quant = f"Superioridad marcada de {fav_team} ({fav_xg} vs {opp_xg} xG; {round(p_max_win, 1)}% triunfo) en partido con alta proyección de goles."
-                num_selecciones = 2
-                tipo_mercado_code = "WINNER"
-                tipster_model_name = "Victoria y Goles (Superioridad Clara)"
-                stat_projection_label = f"Goles esp.: {lh} vs {la} xG"
-                safety_margin_label = f"Ventaja de +{diferencia_xg} goles esperados"
+                _c_v = int(round(max(50.0, min(88.0, _joint_p * 100.0))))
+                candidatos_pick.append((
+                    round(_c_v * 1.28, 2),
+                    _c_v,
+                    f"Gana {fav_team} y Más de {_linea_combo} goles",
+                    f"{fav_team} domina con {fav_xg} vs {opp_xg} goles esperados ({round(p_max_win, 1)}% triunfo) en un partido de ritmo abierto ({suma_xg} goles proyectados).",
+                    2,
+                    "WINNER",
+                    "Victoria y Goles",
+                    f"Goles esp.: {lh} vs {la}",
+                    f"Ventaja de +{diferencia_xg} goles esperados",
+                ))
             else:
-                conf_val = int(round(p_max_win))
-                mercado_sugerido = f"Gana {fav_team}"
-                prob_principal = f"{conf_val}%"
-                justificacion_quant = f"{fav_team} presenta superioridad ofensiva clara ({fav_xg} xG vs {opp_xg} xG; racha {racha_fav})."
-                num_selecciones = 1
-                tipo_mercado_code = "WINNER"
-                tipster_model_name = "Victoria Directa"
-                stat_projection_label = f"Goles esp.: {lh} vs {la} xG"
-                safety_margin_label = f"Ventaja de +{diferencia_xg} goles esperados"
+                _c_v = int(round(p_max_win))
+                candidatos_pick.append((
+                    round(_c_v * 1.26, 2),
+                    _c_v,
+                    f"Gana {fav_team}",
+                    f"{fav_team} lidera la proyección con {fav_xg} vs {opp_xg} goles esperados y {round(p_max_win, 1)}% de probabilidad de victoria (racha {racha_fav}).",
+                    1,
+                    "WINNER",
+                    "Victoria Directa",
+                    f"Goles esp.: {lh} vs {la}",
+                    f"Ventaja de +{diferencia_xg} goles esperados",
+                ))
+        elif p_do_fav >= 73.0 and diferencia_xg >= 0.25:
+            _c_v = int(round(p_do_fav))
+            candidatos_pick.append((
+                round(_c_v * 0.97, 2),
+                _c_v,
+                f"{fav_team} gana o empata",
+                f"{fav_team} presenta ventaja en splits Casa/Visita ({fav_xg} vs {opp_xg} goles esperados) y la doble oportunidad ({do_code_fav}) cubre el empate.",
+                1,
+                "WINNER",
+                "Doble Oportunidad",
+                f"Probabilidad {do_code_fav}: {p_do_fav}%",
+                f"Cubre triunfo o empate de {fav_team} ({p_do_fav}%)",
+            ))
 
-        # Caso 4: CÓRNERS BIDIRECCIONAL (Más de 8.5/9.5 en asedio de bandas vs Menos de 9.5/10.5 en control interior)
-        elif corners_disponibles and es_asedio_bandas and corners_estimados >= 10.8:
-            linea_c = "9.5" if corners_estimados >= 12.2 else "8.5"
-            conf_val = int(round(prob_corners_95 if linea_c == "9.5" else prob_corners_85))
-            mercado_sugerido = f"Más de {linea_c} córners"
+        # 2) Goles (+3.5, +2.5, -2.5, -3.5, +1.5)
+        if suma_xg >= 3.30 and prob_over_35_pct >= 48.0:
+            _c_v = int(round(prob_over_35_pct))
+            candidatos_pick.append((
+                round(_c_v * 1.42, 2),
+                _c_v,
+                "Más de 3.5 goles",
+                f"Proyección ofensiva muy alta de {suma_xg} goles esperados ({lh} {home} vs {la} {away}) que respalda superar la línea de 3.5 goles.",
+                1,
+                "GOALS",
+                "Alto Volumen de Goles (+3.5)",
+                f"Proyección: {suma_xg} goles",
+                f"{suma_xg} goles esperados (+{round(suma_xg - 3.5, 2)} sobre 3.5)",
+            ))
+        elif suma_xg >= 2.60 and pGoles["over"] >= 52.0:
+            _c_v = int(round(pGoles["over"]))
+            candidatos_pick.append((
+                round(_c_v * 1.29, 2),
+                _c_v,
+                "Más de 2.5 goles",
+                f"Los splits Casa/Visita proyectan {suma_xg} goles esperados ({lh} {home} vs {la} {away}), superando la barrera de 2.5 goles.",
+                1,
+                "GOALS",
+                "Volumen de Goles (+2.5)",
+                f"Proyección: {suma_xg} goles",
+                f"{suma_xg} goles esperados (+{round(suma_xg - 2.5, 2)} sobre 2.5)",
+            ))
+
+        if suma_xg <= 1.85 and prob_under_25_pct >= 62.0:
+            _c_v = int(round(prob_under_25_pct))
+            candidatos_pick.append((
+                round(_c_v * 1.18, 2),
+                _c_v,
+                "Menos de 2.5 goles",
+                f"Duelo muy cerrado con solo {suma_xg} goles esperados ({lh} {home} vs {la} {away}), claramente por debajo de 2.5 goles.",
+                1,
+                "GOALS",
+                "Bloque Defensivo (-2.5)",
+                f"Proyección: {suma_xg} goles",
+                f"{suma_xg} goles esperados ({round(2.5 - suma_xg, 2)} debajo de 2.5)",
+            ))
+        elif suma_xg <= 2.15 and prob_under_35_pct >= 77.0 and p_max_win < 58.0:
+            _c_v = int(round(prob_under_35_pct))
+            candidatos_pick.append((
+                round(_c_v * 0.98, 2),
+                _c_v,
+                "Menos de 3.5 goles",
+                f"Ritmo contenido de {suma_xg} goles esperados ({lh} vs {la}), manteniendo el marcador por debajo del tope de 3.5 goles.",
+                1,
+                "GOALS",
+                "Control de Goles (-3.5)",
+                f"Proyección: {suma_xg} goles",
+                f"{suma_xg} goles esperados ({round(3.5 - suma_xg, 2)} debajo de 3.5)",
+            ))
+
+        if suma_xg >= 2.20 and pGoles15["over"] >= 72.0:
+            _c_v = int(round(pGoles15["over"]))
+            candidatos_pick.append((
+                round(_c_v * 0.94, 2),
+                _c_v,
+                "Más de 1.5 goles",
+                f"Proyección de {suma_xg} goles esperados ({lh} {home} vs {la} {away}) con {int(round(pGoles15['over']))}% de probabilidad de ver al menos 2 tantos.",
+                1,
+                "GOALS",
+                "Línea de Goles (+1.5)",
+                f"Proyección: {suma_xg} goles",
+                f"{suma_xg} goles esperados (+{round(suma_xg - 1.5, 2)} sobre 1.5)",
+            ))
+
+        # 3) Ambos Anotan (BTTS Sí / No respaldado por los 4 escenarios internos + Clean Sheet + FTS)
+        if pBtts["yes"] >= 59.5 and lh >= 1.20 and la >= 1.10:
+            _c_v = int(round(pBtts["yes"]))
+            candidatos_pick.append((
+                round(_c_v * 1.22, 2),
+                _c_v,
+                "Ambos equipos anotan: Sí",
+                f"Ambos llegan con alta probabilidad de gol ({home} {_p_loc_gol}% · {away} {_p_vis_gol}%; {lh} vs {la} goles esperados).",
+                1,
+                "BTTS",
+                "Ambos Anotan (Sí)",
+                f"Ambos anotan: {_c_v}% ({suma_xg} goles)",
+                f"{home} {_p_loc_gol}% y {away} {_p_vis_gol}% de anotar",
+            ))
+        elif pBtts["no"] >= 63.0 and _btts_dom_code in ("SOLO_LOCAL", "SOLO_VISITA", "NINGUNO_0_0"):
+            _c_v = int(round(pBtts["no"]))
+            candidatos_pick.append((
+                round(_c_v * 1.18, 2),
+                _c_v,
+                "Ambos equipos anotan: No",
+                f"Escenario líder: {_btts_dom_lbl}. Probabilidad de gol individual: {home} {_p_loc_gol}% vs {away} {_p_vis_gol}%.",
+                1,
+                "BTTS",
+                "Ambos Anotan (No)",
+                f"BTTS No: {_c_v}% ({_btts_dom_lbl})",
+                f"Solo un equipo o ninguno anota ({_c_v}%)",
+            ))
+
+        # 4) Córners Bidireccional (solo si hay datos reales verificados)
+        if corners_disponibles and es_asedio_bandas and corners_estimados >= 10.6:
+            linea_c = "9.5" if corners_estimados >= 12.0 else "8.5"
+            _c_v = int(round(prob_corners_95 if linea_c == "9.5" else prob_corners_85))
+            candidatos_pick.append((
+                round(_c_v * 0.96, 2),
+                _c_v,
+                f"Más de {linea_c} córners",
+                f"Alto volumen por bandas ({corners_estimados:.1f} córners proyectados en splits Casa/Visita), superando el piso de {linea_c}.",
+                1,
+                "CORNERS",
+                "Córners por Bandas (Over)",
+                f"Promedio: {corners_estimados:.1f} córners",
+                f"{corners_estimados:.1f} córners (+{round(corners_estimados - float(linea_c), 1)} sobre {linea_c})",
+            ))
+        elif corners_disponibles and corners_estimados <= 8.4 and es_ataque_interior_vertical:
+            linea_c_u = "9.5" if corners_estimados <= 7.9 else "10.5"
+            _c_v = int(round(prob_corners_under_95 if linea_c_u == "9.5" else prob_corners_under_105))
+            candidatos_pick.append((
+                round(_c_v * 0.97, 2),
+                _c_v,
+                f"Menos de {linea_c_u} córners",
+                f"Juego interior con baja generación de saques de esquina ({corners_estimados:.1f} córners proyectados, debajo del tope de {linea_c_u}).",
+                1,
+                "CORNERS",
+                "Control de Córners (Under)",
+                f"Promedio: {corners_estimados:.1f} córners",
+                f"{corners_estimados:.1f} córners ({round(float(linea_c_u) - corners_estimados, 1)} debajo de {linea_c_u})",
+            ))
+
+        # 5) Tarjetas Bidireccional (puntuado de forma justa para no saturar con -5.5 tarjetas)
+        if tarjetas_activas and tarjetas_esperadas <= 3.05:
+            _c_v = int(round(prob_cards_under_45))
+            candidatos_pick.append((
+                round(_c_v * 0.94, 2),
+                _c_v,
+                "Menos de 4.5 tarjetas",
+                f"Duelo muy limpio con {tarjetas_esperadas:.2f} tarjetas proyectadas ({raw_cards_h:.1f} {home} + {raw_cards_a:.1f} {away}) {_ref_phrase}.",
+                1,
+                "CARDS",
+                "Disciplina Limpia (-4.5)",
+                f"Promedio: {tarjetas_esperadas:.1f} tarjetas",
+                f"{tarjetas_esperadas:.1f} tarjetas ({round(4.5 - tarjetas_esperadas, 1)} debajo de 4.5)",
+            ))
+        elif tarjetas_activas and tarjetas_esperadas <= 3.40:
+            _c_v = int(round(prob_cards_under_55))
+            candidatos_pick.append((
+                round(_c_v * 0.82, 2),
+                _c_v,
+                "Menos de 5.5 tarjetas",
+                f"Promedio disciplinario bajo de {tarjetas_esperadas:.2f} tarjetas ({raw_cards_h:.1f} {home} + {raw_cards_a:.1f} {away}) {_ref_phrase}.",
+                1,
+                "CARDS",
+                "Disciplina Controlada (-5.5)",
+                f"Promedio: {tarjetas_esperadas:.1f} tarjetas",
+                f"{tarjetas_esperadas:.1f} tarjetas ({round(5.5 - tarjetas_esperadas, 1)} debajo de 5.5)",
+            ))
+        elif tarjetas_activas and ((tarjetas_esperadas >= 5.05 and suma_xg < 2.95) or (tarjetas_esperadas >= 4.75 and diferencia_xg <= 0.40)):
+            linea_t = "4.5" if tarjetas_esperadas >= 5.30 else "3.5"
+            _c_v = int(round(prob_cards_over_45 if linea_t == "4.5" else prob_cards_over_35))
+            candidatos_pick.append((
+                round(_c_v * 1.08, 2),
+                _c_v,
+                f"Más de {linea_t} tarjetas",
+                f"Alta fricción esperada con {tarjetas_esperadas:.2f} tarjetas proyectadas ({raw_cards_h:.1f} {home} + {raw_cards_a:.1f} {away}) {_ref_phrase}.",
+                1,
+                "CARDS",
+                "Alta Fricción (Over Tarjetas)",
+                f"Promedio: {tarjetas_esperadas:.1f} tarjetas",
+                f"{tarjetas_esperadas:.1f} tarjetas (+{round(tarjetas_esperadas - float(linea_t), 1)} sobre {linea_t})",
+            ))
+
+        if candidatos_pick:
+            best_c = max(candidatos_pick, key=lambda x: x[0])
+            _, conf_val, mercado_sugerido, justificacion_quant, num_selecciones, tipo_mercado_code, tipster_model_name, stat_projection_label, safety_margin_label = best_c
             prob_principal = f"{conf_val}%"
-            justificacion_quant = (
-                f"Ambos clubes registran alto desborde por bandas ({h_stat.get('corners', 5.4)} {home} y {a_stat.get('corners', 5.4)} {away}), "
-                f"proyectando {corners_estimados:.1f} córners combinados sobre el piso de {linea_c}."
-            )
-            num_selecciones = 1
-            tipo_mercado_code = "CORNERS"
-            tipster_model_name = "Motor PredicXion IA • Volumen de Bandas (Over)"
-            stat_projection_label = f"Promedio: {corners_estimados:.1f} córners"
-            safety_margin_label = f"Promedian {corners_estimados:.1f} córners (supera por +{round(corners_estimados - float(linea_c), 1)} la línea {linea_c})"
-
-        elif corners_disponibles and corners_estimados <= 8.85 and es_ataque_interior_vertical:
-            linea_c_u = "9.5" if corners_estimados <= 8.15 else "10.5"
-            conf_val = int(round(prob_corners_under_95 if linea_c_u == "9.5" else prob_corners_under_105))
-            mercado_sugerido = f"Menos de {linea_c_u} córners"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = (
-                f"El promedio combinado de córners ({corners_estimados:.1f}) se mantiene por debajo de {linea_c_u}. "
-                f"Ambos equipos priorizan pases interiores y finalización rápida sobre centros al área."
-            )
-            num_selecciones = 1
-            tipo_mercado_code = "CORNERS"
-            tipster_model_name = "Motor PredicXion IA • Techo de Córners (Under)"
-            stat_projection_label = f"Promedio: {corners_estimados:.1f} córners"
-            safety_margin_label = f"Promedian {corners_estimados:.1f} córners ({round(float(linea_c_u) - corners_estimados, 1)} debajo del tope {linea_c_u})"
-
-        # Caso 5: DOBLE OPORTUNIDAD DIRECTA (1 selección única)
-        elif p_do_fav >= 74.0 and diferencia_xg >= 0.25:
-            conf_val = int(round(p_do_fav))
-            mercado_sugerido = f"{fav_team} gana o empata"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = f"{fav_team} muestra mayor solidez ({fav_xg} vs {opp_xg} xG) y la doble oportunidad ({do_code_fav}) protege ante un empate."
-            num_selecciones = 1
-            tipo_mercado_code = "WINNER"
-            tipster_model_name = "Doble Oportunidad"
-            stat_projection_label = f"Probabilidad {do_code_fav}: {p_do_fav}%"
-            safety_margin_label = f"Cubre victoria o empate de {fav_team} ({p_do_fav}%)"
-
-        # Caso 6: GOLES BIDIRECCIONAL (Más de 2.5 / Ambos Anotan / Menos de 2.5 o 3.5 / Más de 1.5)
-        elif lh >= 1.30 and la >= 1.20 and suma_xg >= 2.80 and pGoles["over"] >= 55.0:
-            conf_val = int(round(pGoles["over"]))
-            mercado_sugerido = "Más de 2.5 goles"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = f"El techo ofensivo proyecta {suma_xg} goles esperados ({lh} vs {la} xG). Ritmo abierto de ambos ataques que respalda superar los 2.5 goles."
-            num_selecciones = 1
-            tipo_mercado_code = "GOALS"
-            tipster_model_name = "Motor PredicXion IA • Alto Volumen de Goles (Over)"
-            stat_projection_label = f"Proyección: {suma_xg} goles esp."
-            safety_margin_label = f"Se esperan {suma_xg} goles (supera por +{round(suma_xg - 2.5, 2)} la línea de 2.5)"
-
-        elif lh >= 1.44 and la >= 1.38 and diferencia_xg <= 0.36 and pBtts["yes"] >= 63.0:
-            conf_val = int(round(pBtts["yes"]))
-            mercado_sugerido = "Ambos equipos anotan: Sí"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = f"Ambos ataques registran alta conversión ({lh} xG {home} vs {la} xG {away}). El modelo proyecta gol en ambas áreas con margen sobre el promedio."
-            num_selecciones = 1
-            tipo_mercado_code = "BTTS"
-            tipster_model_name = "Motor PredicXion IA • Gol en Ambas Áreas"
-            stat_projection_label = f"Ambos anotan: {conf_val}% ({suma_xg} xG)"
-            safety_margin_label = f"Ambos clubes superan 1.38 goles esperados ({lh} y {la} xG)"
-
-        elif (es_duelo_rocoso and suma_xg <= 2.10 and fav_xg <= 1.35 and opp_xg <= 1.10 and p_max_win < 56.0) or (suma_xg <= 1.90 and p_max_win < 54.0):
-            linea_g_under = "2.5" if suma_xg <= 1.75 else "3.5"
-            conf_val = int(round(prob_under_25_pct if linea_g_under == "2.5" else prob_under_35_pct))
-            mercado_sugerido = f"Menos de {linea_g_under} goles"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = f"La proyección combinada es contenida ({suma_xg} xG totales: {lh} vs {la}). Dos bloques tácticos compactos que mantienen el marcador por debajo de {linea_g_under} goles."
-            num_selecciones = 1
-            tipo_mercado_code = "GOALS"
-            tipster_model_name = "Motor PredicXion IA • Techo Defensivo (Under)"
-            stat_projection_label = f"Proyección: {suma_xg} goles esp."
-            safety_margin_label = f"Se esperan {suma_xg} goles ({round(float(linea_g_under) - suma_xg, 2)} debajo del tope de {linea_g_under})"
-
-        # Caso 7: MÁS DE 1.5 GOLES (Piso Estadístico de Alta Efectividad)
-        elif (suma_xg >= 2.15 and pGoles15["over"] >= 70.0) or (fav_xg >= 1.60 and pGoles15["over"] >= 68.0):
-            conf_val = int(round(pGoles15["over"]))
-            mercado_sugerido = "Más de 1.5 goles"
-            prob_principal = f"{conf_val}%"
-            justificacion_quant = f"El piso ofensivo proyecta {suma_xg} goles esperados ({lh} vs {la} xG). Más de 1.5 goles asegura alta efectividad sin exponer el pick al 2.5."
-            num_selecciones = 1
-            tipo_mercado_code = "GOALS"
-            tipster_model_name = "Motor PredicXion IA • Piso de Goles (Over)"
-            stat_projection_label = f"Proyección: {suma_xg} goles esp."
-            safety_margin_label = f"Se esperan {suma_xg} goles (supera por +{round(suma_xg - 1.5, 2)} la línea de 1.5)"
-
-        # Caso 8: DOBLE OPORTUNIDAD DIRECTA
         else:
             fav_do = home if p1X >= pX2 else away
-            do_code = '1X' if p1X >= pX2 else 'X2'
+            do_code = "1X" if p1X >= pX2 else "X2"
             conf_val = int(round(max(p1X, pX2)))
             mercado_sugerido = f"{fav_do} gana o empata"
             prob_principal = f"{conf_val}%"
-            justificacion_quant = f"{fav_do} luce más sólido en el cruce estadístico ({lh} vs {la} xG). La doble oportunidad ({do_code}) protege el resultado ante un posible empate."
+            justificacion_quant = f"{fav_do} muestra mayor solidez en el cruce ({lh} vs {la} goles esperados); {do_code} cubre victoria o empate."
             num_selecciones = 1
             tipo_mercado_code = "WINNER"
-            tipster_model_name = "Motor PredicXion IA • Cobertura de Empate"
+            tipster_model_name = "Doble Oportunidad"
             stat_projection_label = f"Señal {do_code}: {conf_val}%"
-            safety_margin_label = f"Cubre victoria de {fav_do} o empate ({conf_val}% prob.)"
+            safety_margin_label = f"Cubre victoria de {fav_do} o empate ({conf_val}%)"
 
         cuota_calibrada = cls._calcular_cuota_rotativa_calibrada(conf_val, num_selecciones, match_hash, tipo_mercado_code)
         signal_hash = "ODD-" + hashlib.sha256(f"oddster_lock_{fecha_partido}_{home}_{away}_{mercado_sugerido}".encode("utf-8")).hexdigest()[:8].upper()
@@ -17352,20 +17556,19 @@ class SportsAnalyticsEngine:
         cards_h = round(raw_cards_h, 2) if tarjetas_activas else None
         cards_a = round(raw_cards_a, 2) if tarjetas_activas else None
 
-        # Selección calculada por consenso de las 3 IAs para GOLES TOTALES según el promedio real (suma_xg)
-        if (suma_xg >= 2.65 and pGoles["over"] >= 52.0) or (fav_xg >= 1.80 and suma_xg >= 2.35):
+        # Selección de línea de GOLES TOTALES (+3.5, +2.5, +1.5, -2.5, -3.5) según proyección real (splits Casa/Visita)
+        if suma_xg >= 3.30 and prob_over_35_pct >= 48.0:
+            rec_goals_line = "Más de 3.5 goles"
+            rec_goals_prob = int(round(prob_over_35_pct))
+        elif (suma_xg >= 2.55 and pGoles["over"] >= 51.0) or (fav_xg >= 1.75 and suma_xg >= 2.35 and pGoles["over"] >= 48.0):
             rec_goals_line = "Más de 2.5 goles"
             rec_goals_prob = int(round(pGoles["over"]))
-        elif (es_duelo_rocoso and suma_xg <= 2.05 and fav_xg <= 1.30 and opp_xg <= 1.05 and p_max_win < 55.0):
-            if suma_xg <= 1.75:
-                rec_goals_line = "Menos de 2.5 goles"
-                rec_goals_prob = int(round(prob_under_25_pct))
-            else:
-                rec_goals_line = "Menos de 3.5 goles"
-                rec_goals_prob = int(round(prob_under_35_pct))
-        elif suma_xg >= 2.15 or fav_xg >= 1.55 or pGoles15["over"] >= 70.0:
-            rec_goals_line = "Más de 1.5 goles"
-            rec_goals_prob = int(round(pGoles15["over"]))
+        elif suma_xg <= 1.85 and prob_under_25_pct >= 62.0:
+            rec_goals_line = "Menos de 2.5 goles"
+            rec_goals_prob = int(round(prob_under_25_pct))
+        elif suma_xg <= 2.20 and prob_under_35_pct >= 75.0:
+            rec_goals_line = "Menos de 3.5 goles"
+            rec_goals_prob = int(round(prob_under_35_pct))
         else:
             rec_goals_line = "Más de 1.5 goles"
             rec_goals_prob = int(round(pGoles15["over"]))
@@ -17449,8 +17652,13 @@ class SportsAnalyticsEngine:
             rec_sot_line = f"Más de {linea_sot} tiros a puerta"
             rec_sot_prob = int(round(max(0.0, min(100.0, (1.0 - sum(cls.calculate_poisson(k, shots_ot_match) for k in range(int(linea_sot) + 1))) * 100.0))))
 
-        btts_rec_line = "Ambos anotan: Sí" if (pBtts["yes"] >= 55.0 and lh >= 1.15 and la >= 1.05) else "Ambos anotan: No"
-        btts_rec_prob = int(round(pBtts["yes"] if "Sí" in btts_rec_line else pBtts["no"]))
+        # Regla estricta de mayoría en Ambos Anotan (BTTS): jamás recomienda el lado < 50%
+        if float(pBtts["yes"]) >= 50.0:
+            btts_rec_line = "Ambos anotan: Sí"
+            btts_rec_prob = int(round(pBtts["yes"]))
+        else:
+            btts_rec_line = "Ambos anotan: No"
+            btts_rec_prob = int(round(pBtts["no"]))
 
         enr_has_any_valid = any(
             (m_v.get("nivel_verificacion") in ("PRIMARIO_OFICIAL", "RESPALDO_SECUNDARIO") and m_v.get("valor") is not None)
@@ -25749,26 +25957,22 @@ def create_app() -> Flask:
                     _xg_tot = round(float((item.get("parametros_xg") or {}).get("lambda_local") or 0) + float((item.get("parametros_xg") or {}).get("lambda_visitante") or 0), 2)
                     _btts_yes = _fr_num(_kp.get("btts") or _pr.get("btts"), 0.0)
                     _btts_no = round(max(1.0, min(99.0, 100.0 - _btts_yes)), 1)
-                    if _btts_yes >= 52.0:
+                    if _btts_yes >= 50.0:
                         _btts_linea, _btts_prob = "Ambos Anotan: Sí", round(_btts_yes, 1)
                     else:
                         _btts_linea, _btts_prob = "Ambos Anotan: No", _btts_no
 
-                    # Selección automática de la mejor línea de Goles (+1.5, +2.5, +3.5, -1.5, -2.5, -3.5, -4.5)
-                    if _xg_tot >= 3.25 and _o35_val >= 50.0:
+                    # Selección automática de la mejor línea de Goles (+3.5, +2.5, +1.5, -2.5, -3.5) alineada con Probabilidades Clave
+                    if _xg_tot >= 3.30 and _o35_val >= 48.0:
                         _goles_linea, _goles_prob = "Más de 3.5 goles", round(_o35_val, 1)
-                    elif _xg_tot >= 2.65 and _o25_val >= 54.0:
+                    elif _xg_tot >= 2.55 and _o25_val >= 51.0:
                         _goles_linea, _goles_prob = "Más de 2.5 goles", round(_o25_val, 1)
-                    elif _xg_tot <= 1.65 and _u15_val >= 48.0:
-                        _goles_linea, _goles_prob = "Menos de 1.5 goles", round(_u15_val, 1)
-                    elif _xg_tot <= 2.15 and _u25_val >= 58.0:
+                    elif _xg_tot <= 1.85 and _u25_val >= 62.0:
                         _goles_linea, _goles_prob = "Menos de 2.5 goles", round(_u25_val, 1)
-                    elif _xg_tot <= 2.45 and _u35_val >= 74.0:
+                    elif _xg_tot <= 2.20 and _u35_val >= 75.0:
                         _goles_linea, _goles_prob = "Menos de 3.5 goles", round(_u35_val, 1)
-                    elif _o15_val >= 70.0:
-                        _goles_linea, _goles_prob = "Más de 1.5 goles", round(_o15_val, 1)
                     else:
-                        _goles_linea, _goles_prob = "Menos de 4.5 goles", round(_u45_val, 1)
+                        _goles_linea, _goles_prob = "Más de 1.5 goles", round(_o15_val, 1)
 
                     def _pois_over(lam, line_val):
                         if lam <= 0:
@@ -28474,6 +28678,13 @@ def create_app() -> Flask:
                 logger.debug("Aviso refresco últimos 5 en detalle (%s vs %s): %s", loc, vis, _enr_det_err)
 
         analisis = analytics.generate_institutional_analysis(target_fix)
+        # Activar consulta real en paralelo (con caché 6h) a Gemini, DeepSeek y Grok/Groq al auditar un partido
+        consenso_live = analisis.get("consenso_dual_ia", {})
+        if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true":
+            try:
+                consenso_live = DualAIEngine.analyze_match_pipeline(target_fix, analisis, live_call=True)
+            except Exception as _ia_live_err:
+                logger.debug("Aviso consulta Triple IA en detalle (%s vs %s): %s", loc, vis, _ia_live_err)
         props_loc_list = [dict(p, equipo_partido=loc) for p in (get_players_for_team(loc) or [])[:2]]
         props_vis_list = [dict(p, equipo_partido=vis) for p in (get_players_for_team(vis) or [])[:2]]
         props_partido = (props_loc_list[:1] + props_vis_list[:1] + props_loc_list[1:2] + props_vis_list[1:2])
@@ -28510,8 +28721,8 @@ def create_app() -> Flask:
             "props_local": props_loc_list,
             "props_visitante": props_vis_list,
             "props_jugadores": props_partido,
-            "consenso_dual_ia": analisis.get("consenso_dual_ia", {}),
-            "consenso_triple_ia": analisis.get("consenso_dual_ia", {}),
+            "consenso_dual_ia": consenso_live,
+            "consenso_triple_ia": consenso_live,
             "valor_mercado": TheOddsAPIService.evaluar_valor_pick(
                 (analisis.get("pronostico_principal") or {}).get("seleccion") or "",
                 loc, vis,
