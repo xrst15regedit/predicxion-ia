@@ -23903,13 +23903,62 @@ def get_team_logo(team_name, team_id=None, competition_code=None) -> dict:
 
     with _TEAM_LOGOS_LOCK:
         cached = team_logos.get(team_key)
-        if cached and cached.get("logo_url"):
+        if cached and cached.get("logo_url") and cached.get("source") != "escudo_svg_local" and not str(cached.get("logo_url")).startswith("data:"):
             res = dict(cached)
             res["fallback_initials"] = initials
             res["team_key"] = team_key
             if competition_code:
                 res["competition_code"] = competition_code
             return res
+
+        # Verificar archivos locales en static/logos/*.png (sin llamadas HTTP externas)
+        if "_resolve_local_logo_png_path" in globals():
+            try:
+                app_root = os.path.dirname(os.path.abspath(__file__))
+                logos_dir_norm = os.path.join(app_root, "static", "logos")
+                global _LOCAL_LOGO_PNG_INDEX
+                with _LOCAL_LOGO_PNG_LOCK:
+                    if _LOCAL_LOGO_PNG_INDEX is None:
+                        idx_loc = {}
+                        if os.path.isdir(logos_dir_norm):
+                            for fname in os.listdir(logos_dir_norm):
+                                if not fname.lower().endswith(".png"):
+                                    continue
+                                stem_clean = re.sub(r"_\d+$", "", fname[:-4]).replace("_", " ").strip()
+                                full_p = os.path.join(logos_dir_norm, fname)
+                                k_n = _norm_equipo(stem_clean)
+                                if k_n:
+                                    idx_loc[k_n] = full_p
+                                k_r = re.sub(r"[^a-z0-9]+", "", stem_clean.lower())
+                                if k_r and k_r not in idx_loc:
+                                    idx_loc[k_r] = full_p
+                        _LOCAL_LOGO_PNG_INDEX = idx_loc
+                k_t1 = _norm_equipo(raw_name)
+                k_t2 = re.sub(r"[^a-z0-9]+", "", raw_name.lower())
+                local_png = _LOCAL_LOGO_PNG_INDEX.get(k_t1) or _LOCAL_LOGO_PNG_INDEX.get(k_t2)
+                if not local_png and k_t1 and len(k_t1) >= 4:
+                    for k_i, p_i in _LOCAL_LOGO_PNG_INDEX.items():
+                        if len(k_i) >= 4 and (k_t1 in k_i or k_i in k_t1):
+                            local_png = p_i
+                            break
+                if local_png and os.path.isfile(local_png):
+                    rel_url = "/static/logos/" + os.path.basename(local_png)
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    rec = {
+                        "team_name": raw_name,
+                        "logo_url": rel_url,
+                        "source": "static_logos_local",
+                        "updated_at": now_iso,
+                    }
+                    team_logos[team_key] = rec
+                    out = dict(rec)
+                    out["fallback_initials"] = initials
+                    out["team_key"] = team_key
+                    if competition_code:
+                        out["competition_code"] = competition_code
+                    return out
+            except Exception:
+                pass
 
         # Verificar semilla local en caso de que team_logos haya sido limpiado en tests
         seed_url = _PERSISTENT_LOCAL_CREST_SEED.get(team_key)
