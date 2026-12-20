@@ -2,10 +2,10 @@ name: PredicXion IA - Actualización Automática 22:00 PE
 
 on:
   schedule:
-    # 03:00 UTC = 22:00 America/Lima (UTC-5) todos los días
+    # 03:00 UTC = 22:00 America/Lima (UTC-5) todos los días (Rotación + envío Top 3 del día siguiente)
     - cron: "0 3 * * *"
-    # Respaldo cada 4 horas para liquidar resultados de partidos terminados y mantener calendario sincronizado
-    - cron: "15 */4 * * *"
+    # Cada 20 min durante horas de partidos (08:00 a 22:40 PE = 13:00-03:40 UTC) para despachar resultados Top 3 a los 15 min del pitazo final
+    - cron: "*/20 13-23,0-3 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -26,7 +26,15 @@ jobs:
         run: |
           curl -fsS --retry 3 --retry-delay 10 "${{ secrets.PREDICXION_BASE_URL }}/api/v1/health"
 
-      - name: Ejecutar pipeline diario de 10 pasos (America/Lima)
+      - name: Verificar y enviar resultados del Top 3 (15 min post-partido)
+        run: |
+          curl -fsS -X POST "${{ secrets.PREDICXION_BASE_URL }}/api/v1/cron/check-top3-results" \
+            -H "X-Cron-Token: ${{ secrets.CRON_SECRET_TOKEN }}" \
+            -H "Content-Type: application/json" \
+            -d '{"wait_minutes": 15, "force": false}'
+
+      - name: Ejecutar pipeline diario de 10 pasos (22:00 PE o ejecución manual)
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 3 * * *'
         run: |
           FORCE_FLAG="${{ github.event.inputs.force || 'false' }}"
           curl -fsS -X POST "${{ secrets.PREDICXION_BASE_URL }}/api/v1/cron/daily-sync" \

@@ -384,6 +384,23 @@ _EARLY_TEAM_ALIASES = {
     "angers sco": "angers",
     "toulouse fc": "toulouse",
     "vitoria sc": "vitoria guimaraes",
+    "vitoria de guimaraes": "vitoria guimaraes",
+    "vitoria guimaraes": "vitoria guimaraes",
+    "estrela": "estrela amadora",
+    "estrela da amadora": "estrela amadora",
+    "cf estrela da amadora": "estrela amadora",
+    "estoril": "estoril praia",
+    "gd estoril praia": "estoril praia",
+    "estoril praia": "estoril praia",
+    "academico viseu": "academico viseu",
+    "academico de viseu": "academico viseu",
+    "academico de viseu fc": "academico viseu",
+    "santa clara": "santa clara",
+    "cd santa clara": "santa clara",
+    "pae aek": "aek athens",
+    "aek": "aek athens",
+    "aek athens": "aek athens",
+    "aek atenas": "aek athens",
     "cs maritimo": "maritimo",
     "maritimo madeira": "maritimo",
     "cd nacional": "nacional",
@@ -1156,19 +1173,62 @@ class Top3RotationManager:
                     return pub_str
             return hoy_pe
 
+    _TOP3_FINISHED_FIRST_SEEN_TS = {}
+
+    @classmethod
+    def _build_liquidated_pick_record(cls, p: dict, real_stats: dict, cal: dict, fecha: str) -> dict:
+        loc_n = p.get("local") or ""
+        vis_n = p.get("visitante") or ""
+        partido_n = p.get("partido") or f"{loc_n} vs {vis_n}"
+        return {
+            "partido": partido_n,
+            "local": loc_n,
+            "visitante": vis_n,
+            "liga": p.get("liga") or "Fútbol Oficial",
+            "codigo_liga": p.get("codigo_liga") or "",
+            "fecha": fecha,
+            "fecha_programada": p.get("fecha_programada") or p.get("fecha") or fecha,
+            "fecha_utc": p.get("fecha_utc") or "",
+            "seleccion": p.get("seleccion") or p.get("mercado") or "Selección Oficial",
+            "mercado": p.get("mercado") or p.get("seleccion") or "Selección Oficial",
+            "probabilidad": p.get("probabilidad") or "80%",
+            "cuota": p.get("cuota"),
+            "justificacion": p.get("justificacion") or p.get("stat_projection_label") or p.get("promedio_mercado_valor") or "",
+            "stat_projection_label": p.get("stat_projection_label") or p.get("promedio_mercado_valor") or "",
+            "promedio_mercado_valor": p.get("promedio_mercado_valor") or "",
+            "resultado": cal.get("resultado"),
+            "marcador_final": f"{real_stats.get('score_home', 0)} - {real_stats.get('score_away', 0)}",
+            "total_goals": int(real_stats.get("score_home", 0) or 0) + int(real_stats.get("score_away", 0) or 0),
+            "corners_totales": real_stats.get("corners_total"),
+            "tarjetas_totales": real_stats.get("cards_total"),
+            "estado": cal.get("estado"),
+            "verificado": True,
+            "fuente_resultado": real_stats.get("source"),
+        }
+
+    @classmethod
+    def _resolve_picks_for_results_audit(cls, fecha: str) -> list:
+        """Prioriza el Top 3 congelado/publicado de esa fecha; solo recalcula si no existe registro congelado."""
+        frozen = cls.get_published_picks_for_date(fecha)
+        if frozen:
+            return list(frozen)[:3]
+        pool = [
+            f for f in (globals().get("ALL_FIXTURES_POOL") or [])
+            if is_competition_enabled(f.get("codigo_liga", ""), f.get("liga", ""))
+        ]
+        matches_prev = [f for f in pool if resolve_match_local_date(f)[1] == fecha]
+        if not matches_prev or "_seleccionar_top3_verificado" not in globals():
+            return []
+        return _seleccionar_top3_verificado(matches_prev, fecha, limit=3)
+
     @classmethod
     def close_previous_matchday(cls, fecha_anterior: str) -> dict:
-        """Cierra la jornada anterior y envía resultados verificados si los 3 partidos han concluido."""
+        """Cierra la jornada anterior usando los picks congelados del Top 3 y envía resultados verificados."""
         res_summary = {"fecha_cerrada": fecha_anterior, "picks_auditados": 0, "finalizados": 0, "resultados_enviados": False}
         try:
-            pool = [
-                f for f in (globals().get("ALL_FIXTURES_POOL") or [])
-                if is_competition_enabled(f.get("codigo_liga", ""), f.get("liga", ""))
-            ]
-            matches_prev = [f for f in pool if resolve_match_local_date(f)[1] == fecha_anterior]
-            if not matches_prev or "_seleccionar_top3_verificado" not in globals():
+            picks_prev = cls._resolve_picks_for_results_audit(fecha_anterior)
+            if not picks_prev:
                 return res_summary
-            picks_prev = _seleccionar_top3_verificado(matches_prev, fecha_anterior, limit=3)
             liquidados = []
             for p in picks_prev:
                 real_stats = obtener_resultado_real_verificado(
@@ -1182,22 +1242,7 @@ class Top3RotationManager:
                 if real_stats and real_stats.get("finished") and not real_stats.get("simulado"):
                     cal = SportsResultsAuditor.grade_prediction(p, real_stats)
                     if cal.get("estado") in ("GANADA", "PERDIDA", "EMPATE"):
-                        liquidados.append({
-                            "partido": p.get("partido"),
-                            "local": p.get("local"),
-                            "visitante": p.get("visitante"),
-                            "liga": p.get("liga"),
-                            "seleccion": p.get("seleccion") or p.get("mercado"),
-                            "mercado": p.get("mercado"),
-                            "probabilidad": p.get("probabilidad"),
-                            "cuota": p.get("cuota"),
-                            "resultado": cal.get("resultado"),
-                            "marcador_final": f"{real_stats.get('score_home', 0)} - {real_stats.get('score_away', 0)}",
-                            "corners_totales": real_stats.get("corners_total"),
-                            "tarjetas_totales": real_stats.get("cards_total"),
-                            "estado": cal.get("estado"),
-                            "verificado": True,
-                        })
+                        liquidados.append(cls._build_liquidated_pick_record(p, real_stats, cal, fecha_anterior))
             res_summary["picks_auditados"] = len(picks_prev)
             res_summary["finalizados"] = len(liquidados)
             if len(picks_prev) > 0 and len(liquidados) == len(picks_prev):
@@ -1209,6 +1254,143 @@ class Top3RotationManager:
         except Exception as exc:
             logger.debug("Aviso cerrando jornada anterior %s: %s", fecha_anterior, exc)
         return res_summary
+
+    @classmethod
+    def check_and_send_finished_results_15m(cls, now_utc=None, wait_minutes: int = 15, force: bool = False) -> dict:
+        """
+        Monitorea los partidos del Top 3 de hoy (y de ayer si quedó pendiente).
+        Cuando todos los partidos del Top 3 han terminado con resultados oficiales verificados,
+        espera `wait_minutes` (15 min) para que las estadísticas de córners/tarjetas queden firmes
+        y despacha automáticamente la tarjeta visual PNG + resumen limpio al grupo de Telegram.
+        """
+        dt_utc = now_utc or datetime.now(timezone.utc)
+        dt_pe = cls.now_peru(dt_utc)
+        hoy_pe = dt_pe.strftime("%Y-%m-%d")
+        ayer_pe = (dt_pe - timedelta(days=1)).strftime("%Y-%m-%d")
+        report = {
+            "success": True,
+            "checked_at_lima": dt_pe.strftime("%Y-%m-%d %H:%M:%S America/Lima"),
+            "wait_minutes": wait_minutes,
+            "fechas": [],
+            "enviados": [],
+        }
+
+        for fecha in (hoy_pe, ayer_pe):
+            item_rep = {
+                "fecha": fecha,
+                "ya_enviado": False,
+                "picks_total": 0,
+                "finalizados": 0,
+                "esperando_15m": False,
+                "minutos_restantes": 0,
+                "enviado": False,
+                "detalle": "",
+            }
+            try:
+                if not force and "_ya_enviado_resultados_top5_fecha" in globals() and _ya_enviado_resultados_top5_fecha(fecha):
+                    item_rep["ya_enviado"] = True
+                    item_rep["detalle"] = "Ya enviado previamente."
+                    report["fechas"].append(item_rep)
+                    continue
+
+                picks = cls._resolve_picks_for_results_audit(fecha)
+                item_rep["picks_total"] = len(picks)
+                if not picks:
+                    item_rep["detalle"] = "Sin picks Top 3 para esta fecha."
+                    report["fechas"].append(item_rep)
+                    continue
+
+                liquidados = []
+                max_kickoff_utc = None
+                for p in picks:
+                    ko_raw = str(p.get("fecha_utc") or "").strip()
+                    if ko_raw:
+                        try:
+                            ko_dt = datetime.fromisoformat(ko_raw.replace("Z", "+00:00"))
+                            if ko_dt.tzinfo is None:
+                                ko_dt = ko_dt.replace(tzinfo=timezone.utc)
+                            if max_kickoff_utc is None or ko_dt > max_kickoff_utc:
+                                max_kickoff_utc = ko_dt
+                        except Exception:
+                            pass
+
+                    real_stats = obtener_resultado_real_verificado(
+                        p.get("local", ""),
+                        p.get("visitante", ""),
+                        fecha,
+                        liga=p.get("liga", ""),
+                        fecha_utc_completa=ko_raw,
+                        an_data=p.get("an_data"),
+                    )
+                    if real_stats and real_stats.get("finished") and not real_stats.get("simulado"):
+                        cal = SportsResultsAuditor.grade_prediction(p, real_stats)
+                        if cal.get("estado") in ("GANADA", "PERDIDA", "EMPATE"):
+                            liquidados.append(cls._build_liquidated_pick_record(p, real_stats, cal, fecha))
+
+                item_rep["finalizados"] = len(liquidados)
+                es_pasada = (fecha < hoy_pe)
+                min_req = min(len(picks), 2) if es_pasada else len(picks)
+
+                if len(liquidados) < min_req:
+                    item_rep["detalle"] = f"En curso o pendientes ({len(liquidados)}/{len(picks)} finalizados)."
+                    report["fechas"].append(item_rep)
+                    continue
+
+                # Todos finalizados: verificar ventana de seguridad de 15 minutos tras el pitazo final
+                now_ts = dt_utc.timestamp()
+                first_seen = cls._TOP3_FINISHED_FIRST_SEEN_TS.get(fecha)
+                if first_seen is None:
+                    first_seen = now_ts
+                    cls._TOP3_FINISHED_FIRST_SEEN_TS[fecha] = first_seen
+
+                elapsed_since_seen = now_ts - first_seen
+                wait_sec = max(0, int(wait_minutes) * 60)
+                passed_by_seen = (elapsed_since_seen >= wait_sec)
+                passed_by_kickoff = bool(
+                    max_kickoff_utc is not None
+                    and dt_utc >= (max_kickoff_utc + timedelta(minutes=110 + int(wait_minutes)))
+                )
+
+                if not force and not es_pasada and not (passed_by_seen or passed_by_kickoff):
+                    rem_seen = max(0.0, wait_sec - elapsed_since_seen)
+                    if max_kickoff_utc is not None:
+                        rem_ko = max(0.0, ((max_kickoff_utc + timedelta(minutes=110 + int(wait_minutes))) - dt_utc).total_seconds())
+                        rem_sec = min(rem_seen, rem_ko)
+                    else:
+                        rem_sec = rem_seen
+                    item_rep["esperando_15m"] = True
+                    item_rep["minutos_restantes"] = max(1, int(round(rem_sec / 60.0)))
+                    item_rep["detalle"] = f"Top 3 finalizado ({len(liquidados)}/{len(picks)}). Esperando {item_rep['minutos_restantes']} min de confirmación antes de enviar a Telegram."
+                    logger.info("[Top3Results15m] %s -> %s", fecha, item_rep["detalle"])
+                    report["fechas"].append(item_rep)
+                    continue
+
+                # Persistir liquidación en Firestore si está disponible
+                if "db" in globals() and db:
+                    for idx_l, rec_l in enumerate(liquidados, 1):
+                        try:
+                            db.collection("auditoria_picks").document(f"top5-{fecha}-{idx_l}").set({
+                                **rec_l,
+                                "actualizado_en": dt_utc.isoformat(),
+                            }, merge=True)
+                        except Exception:
+                            pass
+
+                if "ejecutar_envio_automatico_resultados_top5" in globals():
+                    ok_s, msg_s = ejecutar_envio_automatico_resultados_top5(
+                        fecha, liquidados, force=force, motivo="AUTO_15M_POST_PARTIDOS"
+                    )
+                    item_rep["enviado"] = bool(ok_s)
+                    item_rep["detalle"] = msg_s
+                    if ok_s:
+                        report["enviados"].append(fecha)
+                        cls._TOP3_FINISHED_FIRST_SEEN_TS.pop(fecha, None)
+            except Exception as exc:
+                item_rep["detalle"] = f"Error auditando {fecha}: {exc}"
+                logger.debug("[Top3Results15m] Aviso en %s: %s", fecha, exc)
+            report["fechas"].append(item_rep)
+
+        return report
 
     @classmethod
     def check_and_run_rotation(
@@ -1522,35 +1704,59 @@ def ejecutar_envio_automatico_top5(
             if not items:
                 return False, "No se encontraron partidos con datos verificables para la fecha activa."
 
-            lineas = [
-                f"🟢 <b>TOP 3 PRONÓSTICOS DEL DÍA ({target_date})</b> 🟢\n"
+            medals = ["🥇", "🥈", "🥉"]
+            partes_t = str(target_date or "").split("-")
+            fecha_bonita_tg = f"{partes_t[2]}/{partes_t[1]}" if len(partes_t) == 3 else str(target_date)
+
+            # Formato limpio estilo tarjeta visual: las imágenes ya muestran los equipos y ligas;
+            # el pie de foto muestra solo las jugadas (1, 2, 3) y el enlace directo a la app.
+            caption_lines = [
+                f"🔥 <b>Top 3 del día ({fecha_bonita_tg})</b>\n"
             ]
+            for i, p in enumerate(items[:3]):
+                mercado_p = p.get("mercado") or p.get("seleccion") or "Selección Principal"
+                prob_p = p.get("probabilidad") or ""
+                prob_tag = f" ({prob_p})" if prob_p and prob_p != "—" else ""
+                caption_lines.append(f"{medals[i]} {mercado_p}{prob_tag}")
+            caption_lines.append("")
+            caption_lines.append("Más predicciones para hoy aquí")
+            caption_lines.append("➡️ https://predicxion-ia.onrender.com 👀")
+            caption_text = "\n".join(caption_lines)
 
-            banderas_top = {"PD": "🇪🇸", "PL": "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "BL1": "🇩🇪", "SA": "🇮🇹", "FL1": "🇫🇷", "PPL": "🇵🇹", "BSA": "🇧🇷", "UCL": "🇪🇺", "UEL": "🇪🇺", "UNL": "🇪🇺"}
-            for i, p in enumerate(items[:3], 1):
-                liga_p = p.get("liga") or "Fútbol Oficial"
-                flag_p = banderas_top.get(p.get("codigo_liga"), "🏆")
-                partido_p = p.get("partido") or f"{p.get('local')} vs {p.get('visitante')}"
-                mercado_p = p.get("mercado") or "Selección Principal"
-                prob_p = p.get("probabilidad") or "—"
-                prom_p = p.get("promedio_mercado_valor") or p.get("stat_projection_label") or ""
-                lineas.append(f"{flag_p} <b>{liga_p}</b>")
-                lineas.append(f"⚽ <b>{i}. {partido_p}</b>")
-                lineas.append(f"🎯 <b>Jugada:</b> <code>{mercado_p}</code> ({prob_p})")
-                if prom_p and prom_p != "Datos insuficientes":
-                    lineas.append(f"📊 <b>Promedio del partido:</b> {prom_p}")
-                lineas.append("")
+            png_bytes = b""
+            if "generar_imagen_pronosticos_top3" in globals():
+                try:
+                    png_bytes = generar_imagen_pronosticos_top3(target_date, items[:3])
+                except Exception as img_err:
+                    logger.debug("Aviso generando PNG Top 3 pronósticos: %s", img_err)
 
-            lineas.append("📲 <i>Desbloquea todos los análisis y probabilidades clave en: <a href='https://predicxion-ia.onrender.com'>predicxion-ia.onrender.com</a></i>")
+            resp = None
+            if png_bytes:
+                url_photo = f"https://api.telegram.org/bot{bot_token}/sendPhoto"
+                resp = requests.post(
+                    url_photo,
+                    data={"chat_id": channel_id, "caption": caption_text, "parse_mode": "HTML"},
+                    files={"photo": (f"top3_pronosticos_{target_date}.png", png_bytes, "image/png")},
+                    timeout=18,
+                )
 
-            mensaje = chr(10).join(lineas)
-            url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-            resp = requests.post(url, json={
-                "chat_id": channel_id,
-                "text": mensaje,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True
-            }, timeout=12)
+            if resp is None or resp.status_code != 200:
+                # Fallback a texto enriquecido solo si sendPhoto falla
+                fallback_lines = [f"🔥 <b>Top 3 del día ({fecha_bonita_tg})</b>\n"]
+                for i, p in enumerate(items[:3]):
+                    partido_p = p.get("partido") or f"{p.get('local')} vs {p.get('visitante')}"
+                    mercado_p = p.get("mercado") or p.get("seleccion") or "Selección Principal"
+                    prob_p = p.get("probabilidad") or ""
+                    prob_tag = f" ({prob_p})" if prob_p and prob_p != "—" else ""
+                    fallback_lines.append(f"{medals[i]} <b>{partido_p}</b> — {mercado_p}{prob_tag}")
+                fallback_lines.append("\nMás predicciones para hoy aquí\n➡️ https://predicxion-ia.onrender.com 👀")
+                url_msg = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+                resp = requests.post(url_msg, json={
+                    "chat_id": channel_id,
+                    "text": "\n".join(fallback_lines),
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True
+                }, timeout=12)
 
             if resp.status_code == 200:
                 _marcar_enviado_top5_fecha(idem_key, motivo)
@@ -1764,10 +1970,16 @@ class DailyAutomationPipeline:
 
 
 def _loop_auto_telegram():
-    """Monitorea el reloj oficial de Perú (America/Lima, UTC-5) cada 30 segundos y ejecuta la rotación de las 22:00 PE
-    o la recuperación automática si Render se reinició después de las 22:00 PE."""
+    """
+    Monitorea el reloj oficial de Perú (America/Lima, UTC-5):
+    - Cada 30s: ejecuta la rotación y envío de pronósticos Top 3 a las 22:00 PE (o recuperación post-reinicio).
+    - Cada 3 minutos durante TODO EL DÍA: verifica si los partidos del Top 3 ya terminaron y,
+      tras esperar 15 minutos de confirmación oficial, envía automáticamente la captura PNG de resultados.
+    """
     import time
     time.sleep(10)
+    last_results_check_ts = 0.0
+    RESULTS_CHECK_INTERVAL_SEC = 180.0
     while True:
         try:
             now_pe = Top3RotationManager.now_peru()
@@ -1775,6 +1987,11 @@ def _loop_auto_telegram():
                 win_chk = Top3RotationManager.compute_window(now_pe=now_pe)
                 if not Top3RotationManager.is_key_published(win_chk["idempotency_key"]):
                     DailyAutomationPipeline.run_daily_pipeline(now_pe=now_pe, force=False, motivo="ROTACION_22_00_PE")
+
+            now_ts = time.time()
+            if (now_ts - last_results_check_ts) >= RESULTS_CHECK_INTERVAL_SEC:
+                last_results_check_ts = now_ts
+                Top3RotationManager.check_and_send_finished_results_15m(wait_minutes=15, force=False)
         except Exception as e:
             logger.error("Error en _loop_auto_telegram: %s", e)
         time.sleep(30)
@@ -3780,6 +3997,8 @@ Tu misión:
 # --------------------------------------------------------------------------------------
 class TheOddsAPIService:
     BASE_URL = "https://api.the-odds-api.com/v4"
+    _SPORT_CACHE = {}   # sport_key -> {"ts": float, "events": list}
+    _LOCK = threading.RLock()
 
     @classmethod
     def get_api_key(cls):
@@ -3788,57 +4007,139 @@ class TheOddsAPIService:
     @classmethod
     def get_sport_key(cls, liga: str) -> str:
         l = (liga or "").lower()
-        if "premier league" in l: return "soccer_epl"
-        if "primera divisi" in l or "laliga" in l: return "soccer_spain_la_liga"
-        if "bundesliga" in l: return "soccer_germany_bundesliga"
-        if "serie a" in l and "brasil" not in l: return "soccer_italy_serie_a"
-        if "ligue 1" in l: return "soccer_france_ligue_one"
-        if "primeira liga" in l: return "soccer_portugal_primeira_liga"
-        if "brasileir" in l: return "soccer_brazil_campeonato"
-        if "europa" in l or "uel" in l: return "soccer_uefa_europa_league"
-        if "champions" in l: return "soccer_uefa_champs_league"
-        if "nations" in l: return "soccer_uefa_nations_league"
+        if "premier league" in l or l == "pl": return "soccer_epl"
+        if "primera divisi" in l or "laliga" in l or l == "pd": return "soccer_spain_la_liga"
+        if "bundesliga" in l or l == "bl1": return "soccer_germany_bundesliga"
+        if ("serie a" in l and "brasil" not in l) or l == "sa": return "soccer_italy_serie_a"
+        if "ligue 1" in l or l == "fl1": return "soccer_france_ligue_one"
+        if "primeira liga" in l or l == "ppl": return "soccer_portugal_primeira_liga"
+        if "brasileir" in l or l == "bsa": return "soccer_brazil_campeonato"
+        if "europa" in l or l == "uel": return "soccer_uefa_europa_league"
+        if "champions" in l or l == "ucl": return "soccer_uefa_champs_league"
+        if "nations" in l or l == "unl": return "soccer_uefa_nations_league"
         return "soccer_epl"
 
     @classmethod
-    def fetch_live_odds(cls, liga: str, local: str, visita: str) -> dict:
+    def _fetch_sport_events_cached(cls, sport: str, ttl_seconds: int = 1800) -> list:
         key = cls.get_api_key()
         if not key:
-            return {}
+            return []
+        now_ts = time.time()
+        with cls._LOCK:
+            cached = cls._SPORT_CACHE.get(sport)
+            if cached and (now_ts - cached["ts"]) < ttl_seconds:
+                return cached["events"]
+        events = []
         try:
-            sport = cls.get_sport_key(liga)
             url = f"{cls.BASE_URL}/sports/{sport}/odds/?apiKey={key}&regions=eu&markets=h2h,totals&oddsFormat=decimal"
             resp = requests.get(url, timeout=6)
             if resp.status_code == 200:
-                events = resp.json()
-                loc_clean = re.sub(r'[^a-z0-9]', '', local.lower())
-                vis_clean = re.sub(r'[^a-z0-9]', '', visita.lower())
-                for ev in events:
-                    h = re.sub(r'[^a-z0-9]', '', ev.get("home_team", "").lower())
-                    a = re.sub(r'[^a-z0-9]', '', ev.get("away_team", "").lower())
-                    if (loc_clean in h or h in loc_clean) and (vis_clean in a or a in vis_clean):
-                        # Extraer mejores cuotas
-                        best_odds = {}
-                        for book in ev.get("bookmakers", []):
-                            b_name = book.get("title")
-                            for mkt in book.get("markets", []):
-                                if mkt.get("key") == "h2h":
-                                    for out in mkt.get("outcomes", []):
-                                        o_name = out.get("name")
-                                        price = out.get("price")
-                                        if o_name == ev.get("home_team"):
-                                            if price > best_odds.get("1", {}).get("cuota", 0):
-                                                best_odds["1"] = {"cuota": price, "casa": b_name}
-                                        elif o_name == ev.get("away_team"):
-                                            if price > best_odds.get("2", {}).get("cuota", 0):
-                                                best_odds["2"] = {"cuota": price, "casa": b_name}
-                                        elif out.get("name") == "Draw":
-                                            if price > best_odds.get("X", {}).get("cuota", 0):
-                                                best_odds["X"] = {"cuota": price, "casa": b_name}
-                        return {"disponible": True, "evento": ev.get("id"), "cuotas": best_odds}
+                data = resp.json()
+                if isinstance(data, list):
+                    events = data
         except Exception as e:
-            logger.warning("Fallo consultando The Odds API: %s", e)
+            logger.debug("Fallo consultando The Odds API (%s): %s", sport, e)
+        with cls._LOCK:
+            cls._SPORT_CACHE[sport] = {"ts": now_ts, "events": events}
+        return events
+
+    @classmethod
+    def fetch_live_odds(cls, liga: str, local: str, visita: str) -> dict:
+        sport = cls.get_sport_key(liga)
+        events = cls._fetch_sport_events_cached(sport, ttl_seconds=1800)
+        if not events:
+            return {}
+        try:
+            for ev in events:
+                h_name = str(ev.get("home_team") or "")
+                a_name = str(ev.get("away_team") or "")
+                if matches_team_alias(local, h_name) and matches_team_alias(visita, a_name):
+                    best_odds = {}
+                    for book in ev.get("bookmakers", []):
+                        b_name = book.get("title") or "Bookmaker"
+                        for mkt in book.get("markets", []):
+                            m_key = mkt.get("key")
+                            if m_key == "h2h":
+                                for out in mkt.get("outcomes", []):
+                                    o_name = out.get("name")
+                                    price = float(out.get("price") or 0)
+                                    if price <= 1.0:
+                                        continue
+                                    if o_name == h_name and price > best_odds.get("1", {}).get("cuota", 0):
+                                        best_odds["1"] = {"cuota": round(price, 2), "casa": b_name}
+                                    elif o_name == a_name and price > best_odds.get("2", {}).get("cuota", 0):
+                                        best_odds["2"] = {"cuota": round(price, 2), "casa": b_name}
+                                    elif o_name == "Draw" and price > best_odds.get("X", {}).get("cuota", 0):
+                                        best_odds["X"] = {"cuota": round(price, 2), "casa": b_name}
+                            elif m_key == "totals":
+                                for out in mkt.get("outcomes", []):
+                                    pt = out.get("point")
+                                    o_name = str(out.get("name") or "").lower()
+                                    price = float(out.get("price") or 0)
+                                    if price <= 1.0 or pt is None:
+                                        continue
+                                    k_tot = f"{'over' if 'over' in o_name else 'under'}_{str(pt).replace('.', '_')}"
+                                    if price > best_odds.get(k_tot, {}).get("cuota", 0):
+                                        best_odds[k_tot] = {"cuota": round(price, 2), "casa": b_name}
+                    if best_odds:
+                        return {"disponible": True, "evento": ev.get("id"), "fuente": "the-odds-api", "cuotas": best_odds}
+        except Exception as e:
+            logger.debug("Error parseando The Odds API: %s", e)
         return {}
+
+    @classmethod
+    def evaluar_valor_pick(cls, seleccion: str, local: str, visita: str, prob_pct: float, liga: str = "") -> dict:
+        """
+        Compara la cuota justa del modelo (100 / prob_pct) contra la cuota real de mercado (The Odds API en caché 30 min)
+        para calcular el valor real (+EV%). Nunca inventa cuotas comerciales si no existen.
+        """
+        p = max(5.0, min(95.0, float(prob_pct or 50.0)))
+        cuota_justa = round(100.0 / p, 2)
+        out = {
+            "cuota_justa": cuota_justa,
+            "cuota_mercado": None,
+            "casa": None,
+            "edge_ev_pct": None,
+            "edge_ev": "Solo cuota justa (modelo)",
+            "tiene_valor_positivo": False,
+            "veredicto": "ALTA PROBABILIDAD" if p >= 72.0 else "VALOR EQUILIBRADO",
+        }
+        odds_res = cls.fetch_live_odds(liga, local, visita)
+        cuotas = (odds_res.get("cuotas") or {}) if odds_res.get("disponible") else {}
+        if not cuotas:
+            return out
+
+        sel_low = str(seleccion or "").lower()
+        picked = None
+        if "más de 2.5" in sel_low or "over 2.5" in sel_low:
+            picked = cuotas.get("over_2_5")
+        elif "menos de 2.5" in sel_low or "under 2.5" in sel_low:
+            picked = cuotas.get("under_2_5")
+        elif "más de 1.5" in sel_low or "over 1.5" in sel_low:
+            picked = cuotas.get("over_1_5")
+        elif "menos de 3.5" in sel_low or "under 3.5" in sel_low:
+            picked = cuotas.get("under_3_5")
+        elif "gana o empata" not in sel_low and "empate" not in sel_low and ("gana" in sel_low or "victoria" in sel_low):
+            if local.lower() in sel_low or matches_team_alias(local, sel_low.replace("gana", "").strip()):
+                picked = cuotas.get("1")
+            elif visita.lower() in sel_low or matches_team_alias(visita, sel_low.replace("gana", "").strip()):
+                picked = cuotas.get("2")
+        elif "empate" in sel_low and "o empate" not in sel_low:
+            picked = cuotas.get("X")
+
+        if picked and picked.get("cuota"):
+            c_mkt = float(picked["cuota"])
+            ev_pct = round(((p / 100.0) * c_mkt - 1.0) * 100.0, 1)
+            out["cuota_mercado"] = c_mkt
+            out["casa"] = picked.get("casa")
+            out["edge_ev_pct"] = ev_pct
+            out["edge_ev"] = f"+{ev_pct}% EV" if ev_pct > 0 else f"{ev_pct}% EV"
+            out["tiene_valor_positivo"] = (ev_pct >= 2.0)
+            out["veredicto"] = (
+                "VALOR ALTO (+EV)" if ev_pct >= 6.0
+                else ("VALOR POSITIVO (+EV)" if ev_pct >= 2.0 else "CUOTA JUSTA DE MERCADO")
+            )
+        return out
 
 
 
@@ -4091,11 +4392,58 @@ class MatchEnrichmentCache:
                     logger.debug("Firestore enrichment write fallback a memoria: %s", e)
         return record
 
+    _TEAM_LAST5_SYNCED_TS = {}  # norm_team -> last_live_sync_ts
+
     @classmethod
-    def _is_last5_fresh(cls, matches_list: list, cutoff_date: str, max_age_days: int = 16) -> bool:
-        """Verifica que el partido más reciente del historial esté dentro de una ventana real cercana a cutoff_date."""
+    def _has_unrecorded_recent_fixture(cls, team_name: str, existing: list, cutoff_date: str) -> bool:
+        """Detecta si el equipo jugó un partido oficial hace >2.5h (antes de cutoff_date) que aún no rotó a sus últimos 5."""
+        norm_fn = globals().get("_norm_equipo")
+        eq_norm = norm_fn(team_name) if norm_fn else str(team_name or "").lower().strip()
+        if not eq_norm:
+            return False
+        existing_dates = {str(m.get("fecha") or "")[:10] for m in (existing or [])}
+        now_utc = datetime.now(timezone.utc)
+        ref_cutoff = str(cutoff_date or "")[:10]
+        for fx in (globals().get("ALL_FIXTURES_POOL") or []):
+            h_n = norm_fn(fx.get("local") or "") if norm_fn else str(fx.get("local") or "").lower().strip()
+            a_n = norm_fn(fx.get("visitante") or "") if norm_fn else str(fx.get("visitante") or "").lower().strip()
+            if eq_norm != h_n and eq_norm != a_n:
+                continue
+            f_utc_str = str(fx.get("fecha_utc") or "")
+            if not f_utc_str or len(f_utc_str) < 16:
+                continue
+            try:
+                dt_fx = datetime.fromisoformat(f_utc_str.replace("Z", "+00:00"))
+                if dt_fx.tzinfo is None:
+                    dt_fx = dt_fx.replace(tzinfo=timezone.utc)
+                f_iso = dt_fx.strftime("%Y-%m-%d")
+                if ref_cutoff and f_iso >= ref_cutoff:
+                    continue
+                elapsed_h = (now_utc - dt_fx).total_seconds() / 3600.0
+                if 2.5 <= elapsed_h <= 21 * 24 and f_iso not in existing_dates:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    @classmethod
+    def _is_last5_fresh(cls, matches_list: list, cutoff_date: str, max_age_days: int = 10, team_name: str = "") -> bool:
+        """
+        Verifica frescura real + rotación automática post-partido:
+        - Si el equipo jugó recientemente (>2.5h atrás) y ese partido aún no rotó a su lista -> fuerza actualización.
+        - Si pasaron >2.5h desde la última sincronización en vivo de ese equipo -> permite refresco automático.
+        - Si el partido más reciente excede max_age_days respecto a cutoff_date -> fuerza refresco.
+        """
         if not matches_list:
             return False
+        if team_name and cls._has_unrecorded_recent_fixture(team_name, matches_list, cutoff_date):
+            return False
+        if team_name:
+            norm_fn = globals().get("_norm_equipo")
+            eq_norm = norm_fn(team_name) if norm_fn else str(team_name).lower().strip()
+            last_sync = cls._TEAM_LAST5_SYNCED_TS.get(eq_norm, 0.0)
+            if last_sync == 0.0 or (time.time() - last_sync) > 9000:
+                return False
         newest = str(matches_list[0].get("fecha") or "")[:10]
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", newest):
             return False
@@ -4110,25 +4458,99 @@ class MatchEnrichmentCache:
             return False
 
     @classmethod
+    def _persist_team_last5_firestore(cls, team_name: str, matches_list: list):
+        """Persiste los últimos partidos enriquecidos en Firestore para acelerar reinicios en frío de Render."""
+        try:
+            db_cli = get_db() if "get_db" in globals() else None
+            if not db_cli or not matches_list:
+                return
+            norm_fn = globals().get("_norm_equipo")
+            eq_norm = norm_fn(team_name) if norm_fn else str(team_name or "").lower().strip()
+            if not eq_norm:
+                return
+            doc_id = re.sub(r"[^a-z0-9_]", "_", eq_norm)[:96]
+            db_cli.collection("team_last5_cache").document(doc_id).set({
+                "team_norm": eq_norm,
+                "updated_utc": datetime.now(timezone.utc).isoformat(),
+                "partidos": matches_list[:10],
+            }, merge=True)
+        except Exception:
+            pass
+
+    @classmethod
+    def load_persisted_last5_from_firestore(cls, max_docs: int = 120) -> int:
+        """Restaura últimos partidos recientes desde Firestore al arrancar para evitar esperas en frío."""
+        loaded = 0
+        try:
+            db_cli = get_db() if "get_db" in globals() else None
+            if not db_cli or "_VERIFIED_RESULTS_CACHE" not in globals():
+                return 0
+            norm_fn = globals().get("_norm_equipo")
+            for doc in db_cli.collection("team_last5_cache").limit(max_docs).stream():
+                data = doc.to_dict() or {}
+                for m in (data.get("partidos") or []):
+                    f_m = str(m.get("fecha") or "")[:10]
+                    loc_m = str(m.get("local") or "").strip()
+                    vis_m = str(m.get("visitante") or "").strip()
+                    if not (f_m and loc_m and vis_m):
+                        continue
+                    h_k = norm_fn(loc_m) if norm_fn else loc_m.lower().strip()
+                    a_k = norm_fn(vis_m) if norm_fn else vis_m.lower().strip()
+                    vk = (f_m, h_k, a_k)
+                    prev = _VERIFIED_RESULTS_CACHE.get(vk) or {}
+                    _VERIFIED_RESULTS_CACHE[vk] = {
+                        **prev,
+                        "finished": True, "simulado": False, "es_oficial": True,
+                        "home_display": m.get("local") or prev.get("home_display") or loc_m,
+                        "away_display": m.get("visitante") or prev.get("away_display") or vis_m,
+                        "competicion": m.get("competicion") or prev.get("competicion") or "Competición Oficial",
+                        "codigo_liga": m.get("codigo_liga") or prev.get("codigo_liga") or "OFL",
+                        "score_home": m.get("score_home") if m.get("score_home") is not None else prev.get("score_home"),
+                        "score_away": m.get("score_away") if m.get("score_away") is not None else prev.get("score_away"),
+                        "corners_home": m.get("corners_home") if m.get("corners_home") is not None else prev.get("corners_home"),
+                        "corners_away": m.get("corners_away") if m.get("corners_away") is not None else prev.get("corners_away"),
+                        "corners_total": m.get("corners_total") if m.get("corners_total") is not None else prev.get("corners_total"),
+                        "cards_home": m.get("cards_home") if m.get("cards_home") is not None else prev.get("cards_home"),
+                        "cards_away": m.get("cards_away") if m.get("cards_away") is not None else prev.get("cards_away"),
+                        "cards_total": m.get("cards_total") if m.get("cards_total") is not None else prev.get("cards_total"),
+                        "shots_home": m.get("shots_home") if m.get("shots_home") is not None else prev.get("shots_home"),
+                        "shots_away": m.get("shots_away") if m.get("shots_away") is not None else prev.get("shots_away"),
+                        "shots_total": m.get("shots_total") if m.get("shots_total") is not None else prev.get("shots_total"),
+                        "shots_on_target_home": m.get("shots_on_target_home") if m.get("shots_on_target_home") is not None else prev.get("shots_on_target_home"),
+                        "shots_on_target_away": m.get("shots_on_target_away") if m.get("shots_on_target_away") is not None else prev.get("shots_on_target_away"),
+                        "shots_on_target": m.get("shots_on_target") if m.get("shots_on_target") is not None else prev.get("shots_on_target"),
+                        "fouls_home": m.get("fouls_home") if m.get("fouls_home") is not None else prev.get("fouls_home"),
+                        "fouls_away": m.get("fouls_away") if m.get("fouls_away") is not None else prev.get("fouls_away"),
+                        "fouls_total": m.get("fouls_total") if m.get("fouls_total") is not None else prev.get("fouls_total"),
+                        "source": m.get("fuente") or prev.get("source") or "espn",
+                    }
+                    loaded += 1
+        except Exception:
+            pass
+        return loaded
+
+    @classmethod
     def enrich_team_last_5_matches(cls, team_name: str, before_date: str = "", competition_code: str = "", limit: int = 5) -> list:
         """
         Obtiene y persiste en caché los últimos 5 partidos oficiales RECIENTES de un equipo antes de `before_date`
-        (todas las competiciones oficiales: Liga, Champions, Europa League, Copas nacionales; sin amistosos):
-        1) Verifica frescura real (no se conforma con 5 partidos viejos de meses anteriores).
+        con ROTACIÓN AUTOMÁTICA apenas termina un partido nuevo (todas las competiciones oficiales; sin amistosos):
+        1) Verifica frescura + si el club jugó recientemente un partido aún no incorporado.
         2) Consulta Highlightly Football API si hay clave configurada.
-        3) Consulta ESPN Team Schedule + Boxscore oficial (todas las competiciones, sin cuota restrictiva).
+        3) Consulta ESPN Team Schedule + Boxscore oficial (todas las competiciones, en paralelo).
         Solo conserva partidos cuya fecha sea estrictamente anterior a `before_date`.
         """
         if not team_name or not str(team_name).strip():
             return []
         cutoff = str(before_date or "")[:10]
+        norm_fn = globals().get("_norm_equipo")
+        eq_norm = norm_fn(team_name) if norm_fn else str(team_name).lower().strip()
         existing = []
         if "SportsAnalyticsEngine" in globals():
             hist_cur = SportsAnalyticsEngine.get_verified_last_5_matches(team_name, before_date=cutoff, competition_code=competition_code)
             existing = list(hist_cur.get("partidos") or [])
             if (
                 len(existing) >= limit
-                and cls._is_last5_fresh(existing, cutoff, max_age_days=16)
+                and cls._is_last5_fresh(existing, cutoff, max_age_days=10, team_name=team_name)
                 and hist_cur.get("corners_avg") is not None
                 and hist_cur.get("tarjetas_avg") is not None
                 and hist_cur.get("tiros_totales_avg") is not None
@@ -4153,17 +4575,14 @@ class MatchEnrichmentCache:
                 logger.debug("Highlightly fetch_team_last_5_matches fallo para %s: %s", team_name, e)
 
         # 2. Fuente oficial multi-competición ESPN (Liga + UCL + UEL + Copas + Boxscore real)
-        collected_fresh = cls._is_last5_fresh(
-            sorted(collected, key=lambda x: str(x.get("fecha") or ""), reverse=True),
-            cutoff,
-            max_age_days=16,
-        )
+        collected_sorted = sorted(collected, key=lambda x: str(x.get("fecha") or ""), reverse=True)
+        collected_fresh = cls._is_last5_fresh(collected_sorted, cutoff, max_age_days=10)
         need_espn = (
             len(collected) < limit
             or not collected_fresh
             or any(
                 x.get("corners") is None or x.get("tarjetas") is None or x.get("tiros_totales") is None or x.get("tiros_puerta") is None
-                for x in collected[:limit]
+                for x in collected_sorted[:limit]
             )
         )
         if need_espn and "ESPNLiveService" in globals() and hasattr(ESPNLiveService, "fetch_team_last_5_matches"):
@@ -4176,11 +4595,11 @@ class MatchEnrichmentCache:
             except Exception as e:
                 logger.debug("ESPN fetch_team_last_5_matches fallo para %s: %s", team_name, e)
 
+        cls._TEAM_LAST5_SYNCED_TS[eq_norm] = time.time()
         if not collected:
             return existing[:limit]
 
         # Guardar/combinar en _VERIFIED_RESULTS_CACHE con claves canónicas normalizadas (sin sobrescribir stats con None)
-        norm_fn = globals().get("_norm_equipo")
         if "_VERIFIED_RESULTS_CACHE" in globals():
             for m in collected:
                 f_m = str(m.get("fecha") or "")[:10]
@@ -4224,6 +4643,7 @@ class MatchEnrichmentCache:
                 }
                 _VERIFIED_RESULTS_CACHE[v_key] = merged
 
+        cls._persist_team_last5_firestore(team_name, collected)
         if "SportsAnalyticsEngine" in globals():
             SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
             updated = SportsAnalyticsEngine.get_verified_last_5_matches(team_name, before_date=cutoff, competition_code=competition_code)
@@ -15271,11 +15691,25 @@ class SportsAnalyticsEngine:
         sot_vals = [float(x["tiros_puerta"]) for x in last_5 if x.get("tiros_puerta") is not None]
         fl_vals = [float(x["faltas"]) for x in last_5 if x.get("faltas") is not None]
 
-        # Promedios de temporada reciente (hasta 15 partidos) para dar estabilidad al ataque/defensa base
-        season_sample = valid_before[:15]
+        # Promedios de temporada reciente (hasta 15 partidos) + SPLITS LOCAL vs VISITANTE (Goles y Córners)
+        season_sample = valid_before[:20]
         season_n = len(season_sample)
         season_gf_avg = round(sum(int(x.get("gf", 0)) for x in season_sample) / season_n, 2) if season_n > 0 else None
         season_gc_avg = round(sum(int(x.get("gc", 0)) for x in season_sample) / season_n, 2) if season_n > 0 else None
+
+        home_sample = [x for x in season_sample if str(x.get("condicion") or "").upper() == "L"]
+        away_sample = [x for x in season_sample if str(x.get("condicion") or "").upper() == "V"]
+        home_n = len(home_sample)
+        away_n = len(away_sample)
+        gf_home_avg = round(sum(int(x.get("gf", 0)) for x in home_sample) / home_n, 2) if home_n > 0 else None
+        gc_home_avg = round(sum(int(x.get("gc", 0)) for x in home_sample) / home_n, 2) if home_n > 0 else None
+        gf_away_avg = round(sum(int(x.get("gf", 0)) for x in away_sample) / away_n, 2) if away_n > 0 else None
+        gc_away_avg = round(sum(int(x.get("gc", 0)) for x in away_sample) / away_n, 2) if away_n > 0 else None
+
+        ch_vals = [float(x["corners"]) for x in home_sample if x.get("corners") is not None]
+        cch_vals = [float(x["corners_concedidos"]) for x in home_sample if x.get("corners_concedidos") is not None]
+        ca_vals = [float(x["corners"]) for x in away_sample if x.get("corners") is not None]
+        cca_vals = [float(x["corners_concedidos"]) for x in away_sample if x.get("corners_concedidos") is not None]
 
         res_obj = {
             "partidos": last_5,
@@ -15283,6 +15717,18 @@ class SportsAnalyticsEngine:
             "season_n": season_n,
             "season_gf_avg": season_gf_avg,
             "season_gc_avg": season_gc_avg,
+            "home_n": home_n,
+            "away_n": away_n,
+            "gf_home_avg": gf_home_avg,
+            "gc_home_avg": gc_home_avg,
+            "gf_away_avg": gf_away_avg,
+            "gc_away_avg": gc_away_avg,
+            "corners_home_avg": round(sum(ch_vals) / len(ch_vals), 2) if ch_vals else None,
+            "corners_concedidos_home_avg": round(sum(cch_vals) / len(cch_vals), 2) if cch_vals else None,
+            "corners_home_n": len(ch_vals),
+            "corners_away_avg": round(sum(ca_vals) / len(ca_vals), 2) if ca_vals else None,
+            "corners_concedidos_away_avg": round(sum(cca_vals) / len(cca_vals), 2) if cca_vals else None,
+            "corners_away_n": len(ca_vals),
             "streak": streak_str,
             "resumen_ved": f"{wins}V-{draws}E-{losses}D" if n > 0 else "0V-0E-0D",
             "wins": wins, "draws": draws, "losses": losses,
@@ -15351,6 +15797,18 @@ class SportsAnalyticsEngine:
                 "base_att": hist_5.get("season_gf_avg") if (use_hist_season and hist_5.get("season_gf_avg") is not None) else real_rating.get("gf_promedio"),
                 "base_def": hist_5.get("season_gc_avg") if (use_hist_season and hist_5.get("season_gc_avg") is not None) else real_rating.get("gc_promedio"),
                 "season_n": season_n,
+                "home_n": hist_5.get("home_n", 0),
+                "away_n": hist_5.get("away_n", 0),
+                "gf_home_avg": hist_5.get("gf_home_avg"),
+                "gc_home_avg": hist_5.get("gc_home_avg"),
+                "gf_away_avg": hist_5.get("gf_away_avg"),
+                "gc_away_avg": hist_5.get("gc_away_avg"),
+                "corners_home_avg": hist_5.get("corners_home_avg"),
+                "corners_concedidos_home_avg": hist_5.get("corners_concedidos_home_avg"),
+                "corners_home_n": hist_5.get("corners_home_n", 0),
+                "corners_away_avg": hist_5.get("corners_away_avg"),
+                "corners_concedidos_away_avg": hist_5.get("corners_concedidos_away_avg"),
+                "corners_away_n": hist_5.get("corners_away_n", 0),
                 "streak": hist_5["streak"],
                 "muestra_n": n_real,
                 "pts_last3": hist_5["pts"],
@@ -15379,6 +15837,18 @@ class SportsAnalyticsEngine:
                 "base_att": hist_5.get("season_gf_avg") if hist_5.get("season_gf_avg") is not None else round(hist_5["gf_total"] / n_real, 2),
                 "base_def": hist_5.get("season_gc_avg") if hist_5.get("season_gc_avg") is not None else round(hist_5["gc_total"] / n_real, 2),
                 "season_n": season_n,
+                "home_n": hist_5.get("home_n", 0),
+                "away_n": hist_5.get("away_n", 0),
+                "gf_home_avg": hist_5.get("gf_home_avg"),
+                "gc_home_avg": hist_5.get("gc_home_avg"),
+                "gf_away_avg": hist_5.get("gf_away_avg"),
+                "gc_away_avg": hist_5.get("gc_away_avg"),
+                "corners_home_avg": hist_5.get("corners_home_avg"),
+                "corners_concedidos_home_avg": hist_5.get("corners_concedidos_home_avg"),
+                "corners_home_n": hist_5.get("corners_home_n", 0),
+                "corners_away_avg": hist_5.get("corners_away_avg"),
+                "corners_concedidos_away_avg": hist_5.get("corners_concedidos_away_avg"),
+                "corners_away_n": hist_5.get("corners_away_n", 0),
                 "streak": hist_5["streak"],
                 "muestra_n": n_real,
                 "pts_last3": hist_5["pts"],
@@ -15504,10 +15974,27 @@ class SportsAnalyticsEngine:
         b_att_a = (b_att_a_raw * w_as) + (avg_g_team_liga * (1.0 - w_as))
         b_def_a = (b_def_a_raw * w_as) + (avg_g_team_liga * (1.0 - w_as))
 
-        goles_anotados_local = (b_att_h * 0.45) + (rate_gf_h * 0.55)
-        goles_concedidos_local = (b_def_h * 0.45) + (rate_ga_h * 0.55)
-        goles_anotados_visita = (b_att_a * 0.45) + (rate_gf_a * 0.55)
-        goles_concedidos_visita = (b_def_a * 0.45) + (rate_ga_a * 0.55)
+        goles_anotados_local_gen = (b_att_h * 0.45) + (rate_gf_h * 0.55)
+        goles_concedidos_local_gen = (b_def_h * 0.45) + (rate_ga_h * 0.55)
+        goles_anotados_visita_gen = (b_att_a * 0.45) + (rate_gf_a * 0.55)
+        goles_concedidos_visita_gen = (b_def_a * 0.45) + (rate_ga_a * 0.55)
+
+        # SPLITS REALES POR CONDICIÓN (LOCAL en casa vs VISITANTE fuera) con ponderación bayesiana:
+        # Evalúa capacidad goleadora/defensiva específica jugando como Local vs jugando como Visitante.
+        home_n_h = int(h_stat.get("home_n") or 0)
+        away_n_a = int(a_stat.get("away_n") or 0)
+        w_split_h = min(1.0, home_n_h / 4.0) * 0.52 if (home_n_h > 0 and h_stat.get("gf_home_avg") is not None) else 0.0
+        w_split_a = min(1.0, away_n_a / 4.0) * 0.52 if (away_n_a > 0 and a_stat.get("gf_away_avg") is not None) else 0.0
+
+        gf_h_cond = max(0.35, min(3.10, float(h_stat["gf_home_avg"]))) if w_split_h > 0 else goles_anotados_local_gen
+        gc_h_cond = max(0.35, min(2.90, float(h_stat["gc_home_avg"]))) if w_split_h > 0 else goles_concedidos_local_gen
+        gf_a_cond = max(0.35, min(2.95, float(a_stat["gf_away_avg"]))) if w_split_a > 0 else goles_anotados_visita_gen
+        gc_a_cond = max(0.35, min(3.00, float(a_stat["gc_away_avg"]))) if w_split_a > 0 else goles_concedidos_visita_gen
+
+        goles_anotados_local = (gf_h_cond * w_split_h) + (goles_anotados_local_gen * (1.0 - w_split_h))
+        goles_concedidos_local = (gc_h_cond * w_split_h) + (goles_concedidos_local_gen * (1.0 - w_split_h))
+        goles_anotados_visita = (gf_a_cond * w_split_a) + (goles_anotados_visita_gen * (1.0 - w_split_a))
+        goles_concedidos_visita = (gc_a_cond * w_split_a) + (goles_concedidos_visita_gen * (1.0 - w_split_a))
 
         # =========================================================================
         # FÓRMULA 1: MODELO CRUZADO OFENSIVO × DEBILIDAD DEFENSIVA DEL RIVAL (LAMBDA)
@@ -15865,16 +16352,40 @@ class SportsAnalyticsEngine:
         faltas_disponibles = (eff_fouls_h is not None and eff_fouls_a is not None)
         tiros_disponibles = (shots_disponibles and sot_disponibles)
 
-        # Ruta H2H exclusivamente desde caché verificado (sin API-Sports, SofaScore, ESPN ni hashes)
-        h2h_directo = {
-            "victorias_local": 0,
-            "empates": 0,
-            "victorias_visitante": 0,
-            "total_partidos": 0,
-            "resumen": "Sin historial H2H verificado",
-            "partidos": [],
-            "fuente": "NO_DISPONIBLE",
-        }
+        # Ruta H2H real O(1) desde el índice histórico oficial precalculado (cero llamadas HTTP externas)
+        _norm_h2h = globals().get("_norm_equipo")
+        _hn_h2h = _norm_h2h(home) if _norm_h2h else home.lower().strip()
+        _an_h2h = _norm_h2h(away) if _norm_h2h else away.lower().strip()
+        _ent_h2h = cls._infer_entity_type(home, code)
+        _cand_h2h = cls._HISTORY_INDEX.get((_hn_h2h, _ent_h2h), [])
+        _duelos_h2h = [
+            m for m in _cand_h2h
+            if m.get("_rival_norm") == _an_h2h and (not fecha_partido or str(m.get("fecha") or "") < fecha_partido)
+        ][:5]
+        if _duelos_h2h:
+            _v_loc = sum(1 for m in _duelos_h2h if m.get("resultado") == "V")
+            _emp = sum(1 for m in _duelos_h2h if m.get("resultado") == "E")
+            _v_vis = sum(1 for m in _duelos_h2h if m.get("resultado") == "D")
+            _ult_txt = ", ".join(f"{m.get('marcador')} ({str(m.get('fecha') or '')[:10]})" for m in _duelos_h2h[:3])
+            h2h_directo = {
+                "victorias_local": _v_loc,
+                "empates": _emp,
+                "victorias_visitante": _v_vis,
+                "total_partidos": len(_duelos_h2h),
+                "resumen": f"Últimos {len(_duelos_h2h)} duelos oficiales: {_v_loc}V {home} - {_emp}E - {_v_vis}V {away} ({_ult_txt}).",
+                "partidos": _duelos_h2h,
+                "fuente": _duelos_h2h[0].get("fuente") or "Índice Oficial Verificado",
+            }
+        else:
+            h2h_directo = {
+                "victorias_local": 0,
+                "empates": 0,
+                "victorias_visitante": 0,
+                "total_partidos": 0,
+                "resumen": "Sin enfrentamientos directos recientes en temporada actual",
+                "partidos": [],
+                "fuente": "NO_DISPONIBLE",
+            }
 
         match_hash = 0
         estilo_partido = 0
@@ -15889,8 +16400,14 @@ class SportsAnalyticsEngine:
             tasa_precision_interior = 0.0
 
         if corners_disponibles:
-            raw_corners_h = float(eff_corners_h)
-            raw_corners_a = float(eff_corners_a)
+            # SPLITS LOCAL vs VISITANTE para Córners (córners generados en casa × concedidos de visita, y viceversa)
+            _ch_n = int(h_stat.get("corners_home_n") or 0)
+            _ca_n = int(a_stat.get("corners_away_n") or 0)
+            _wc_h = min(1.0, _ch_n / 3.0) * 0.55 if (_ch_n > 0 and h_stat.get("corners_home_avg") is not None) else 0.0
+            _wc_a = min(1.0, _ca_n / 3.0) * 0.55 if (_ca_n > 0 and a_stat.get("corners_away_avg") is not None) else 0.0
+
+            raw_corners_h = round((float(h_stat["corners_home_avg"]) * _wc_h) + (float(eff_corners_h) * (1.0 - _wc_h)), 2) if _wc_h > 0 else float(eff_corners_h)
+            raw_corners_a = round((float(a_stat["corners_away_avg"]) * _wc_a) + (float(eff_corners_a) * (1.0 - _wc_a)), 2) if _wc_a > 0 else float(eff_corners_a)
             raw_corners_sum = raw_corners_h + raw_corners_a
 
             _ga_h_rate = (float(h_stat.get("ga_last3")) / n_h_eff) if (h_stat.get("ga_last3") is not None and int(h_stat.get("muestra_n") or 0) > 0) else 1.25
@@ -15898,8 +16415,20 @@ class SportsAnalyticsEngine:
             def_weak_h = (float(h_stat.get("base_def") if h_stat.get("base_def") is not None else 1.30) * 0.5) + (_ga_h_rate * 0.5)
             def_weak_a = (float(a_stat.get("base_def") if a_stat.get("base_def") is not None else 1.30) * 0.5) + (_ga_a_rate * 0.5)
 
-            _cc_h_real = h_stat.get("corners_concedidos")
-            _cc_a_real = a_stat.get("corners_concedidos")
+            _cc_h_base = h_stat.get("corners_concedidos")
+            _cc_h_cond = h_stat.get("corners_concedidos_home_avg")
+            if _cc_h_cond is not None and _cc_h_base is not None:
+                _cc_h_real = round(float(_cc_h_cond) * 0.55 + float(_cc_h_base) * 0.45, 2)
+            else:
+                _cc_h_real = _cc_h_cond if _cc_h_cond is not None else _cc_h_base
+
+            _cc_a_base = a_stat.get("corners_concedidos")
+            _cc_a_cond = a_stat.get("corners_concedidos_away_avg")
+            if _cc_a_cond is not None and _cc_a_base is not None:
+                _cc_a_real = round(float(_cc_a_cond) * 0.55 + float(_cc_a_base) * 0.45, 2)
+            else:
+                _cc_a_real = _cc_a_cond if _cc_a_cond is not None else _cc_a_base
+
             corners_concedidos_h = float(_cc_h_real) if _cc_h_real is not None else round(prom_corn_vis_liga * max(0.75, min(1.35, def_weak_h / 1.30)), 2)
             corners_concedidos_a = float(_cc_a_real) if _cc_a_real is not None else round(prom_corn_loc_liga * max(0.75, min(1.35, def_weak_a / 1.30)), 2)
 
@@ -16494,6 +17023,11 @@ class SportsAnalyticsEngine:
                 "tiros_puerta_prom": h_stat.get("tiros_puerta"),
                 "tiros_totales_prom": h_stat.get("tiros_totales"),
                 "corners_prom": h_stat.get("corners"),
+                "corners_local_prom": h_stat.get("corners_home_avg"),
+                "corners_concedidos_local_prom": h_stat.get("corners_concedidos_home_avg"),
+                "gf_local_prom": h_stat.get("gf_home_avg"),
+                "gc_local_prom": h_stat.get("gc_home_avg"),
+                "partidos_local_n": h_stat.get("home_n", 0),
                 "tarjetas_prom": h_stat.get("tarjetas"),
                 "observacion": h_stat.get("observacion", ""),
                 "ultimos_partidos": h_stat.get("ultimos_partidos", [])
@@ -16510,6 +17044,11 @@ class SportsAnalyticsEngine:
                 "tiros_puerta_prom": a_stat.get("tiros_puerta"),
                 "tiros_totales_prom": a_stat.get("tiros_totales"),
                 "corners_prom": a_stat.get("corners"),
+                "corners_visita_prom": a_stat.get("corners_away_avg"),
+                "corners_concedidos_visita_prom": a_stat.get("corners_concedidos_away_avg"),
+                "gf_visita_prom": a_stat.get("gf_away_avg"),
+                "gc_visita_prom": a_stat.get("gc_away_avg"),
+                "partidos_visita_n": a_stat.get("away_n", 0),
                 "tarjetas_prom": a_stat.get("tarjetas"),
                 "observacion": a_stat.get("observacion", ""),
                 "ultimos_partidos": a_stat.get("ultimos_partidos", [])
@@ -23424,10 +23963,13 @@ def _arranque_ratings():
     time.sleep(3)
     try:
         CalendarSyncService.load_persisted_fd_calendar()
+        # Restaurar últimos 5 partidos persistidos en Firestore al instante (acelera reinicios en frío)
+        MatchEnrichmentCache.load_persisted_last5_from_firestore(max_docs=120)
+        SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
         ensure_fixtures_date_index(force=True)
         op_hoy = get_current_operational_date()
         # 1. Enriquecer primero los partidos de HOY con ESPN (rápido, sin cuota restrictiva) para que la cartelera
-        #    y el termómetro de rachas queden listos en segundos tras el arranque.
+        #    y el termómetro de rachas queden listos y rotados en segundos tras el arranque.
         MatchEnrichmentCache.enrich_calendar_worker(target_date=op_hoy, limit=25)
         SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
         invalidate_calendar_caches(rebuild_pool=False)
@@ -23600,20 +24142,141 @@ def _marcar_enviado_resultados_top5_fecha(target_date: str, motivo: str = "AUTO_
     except Exception:
         pass
 
-def generar_imagen_resultados_top5(fecha_str: str, picks_liquidados: list) -> bytes:
+_LOCAL_LOGO_PNG_INDEX = None
+_LOCAL_LOGO_PNG_LOCK = threading.Lock()
+
+
+def _resolve_local_logo_png_path(team_name: str, competition_code: str = None) -> str:
+    """Resuelve el path local de escudo PNG en static/logos/ con 0 llamadas HTTP externas."""
+    global _LOCAL_LOGO_PNG_INDEX
+    app_root = os.path.dirname(os.path.abspath(__file__))
+    logos_dir = os.path.join(app_root, "static", "logos")
+
+    # 1. Primero intentar con get_team_logo si ya apunta a /static/logos/*.png
+    try:
+        info = get_team_logo(team_name, competition_code=competition_code)
+        logo_url = str((info or {}).get("logo_url") or "")
+        if logo_url.startswith("/static/logos/") and logo_url.lower().endswith(".png"):
+            cand = os.path.join(app_root, logo_url.lstrip("/").replace("/", os.sep))
+            if os.path.isfile(cand):
+                return cand
+    except Exception:
+        pass
+
+    # 2. Indexar static/logos/*.png una sola vez por nombre normalizado
+    with _LOCAL_LOGO_PNG_LOCK:
+        if _LOCAL_LOGO_PNG_INDEX is None:
+            idx = {}
+            if os.path.isdir(logos_dir):
+                for fname in os.listdir(logos_dir):
+                    if not fname.lower().endswith(".png"):
+                        continue
+                    stem = fname[:-4]
+                    stem_clean = re.sub(r"_\d+$", "", stem).replace("_", " ").strip()
+                    full_p = os.path.join(logos_dir, fname)
+                    k_norm = _norm_equipo(stem_clean)
+                    if k_norm:
+                        idx[k_norm] = full_p
+                    k_raw = re.sub(r"[^a-z0-9]+", "", stem_clean.lower())
+                    if k_raw and k_raw not in idx:
+                        idx[k_raw] = full_p
+            _LOCAL_LOGO_PNG_INDEX = idx
+
+    k1 = _norm_equipo(team_name or "")
+    if k1 and k1 in _LOCAL_LOGO_PNG_INDEX:
+        return _LOCAL_LOGO_PNG_INDEX[k1]
+    k2 = re.sub(r"[^a-z0-9]+", "", str(team_name or "").lower())
+    if k2 and k2 in _LOCAL_LOGO_PNG_INDEX:
+        return _LOCAL_LOGO_PNG_INDEX[k2]
+    # Coincidencia parcial segura para nombres largos (ej. "Bayern Munich" vs "FC Bayern München")
+    if k1 and len(k1) >= 4:
+        for k_idx, p_idx in _LOCAL_LOGO_PNG_INDEX.items():
+            if len(k_idx) >= 4 and (k1 in k_idx or k_idx in k1):
+                return p_idx
+    return ""
+
+
+def _format_card_match_datetime(p: dict, fecha_str: str) -> str:
+    """Formatea fecha y hora Perú compacta estilo '20 Dic, 14:45'."""
+    meses_es = {
+        "01": "Ene", "02": "Feb", "03": "Mar", "04": "Abr", "05": "May", "06": "Jun",
+        "07": "Jul", "08": "Ago", "09": "Sep", "10": "Oct", "11": "Nov", "12": "Dic",
+    }
+    fecha_raw = str(p.get("fecha_programada") or p.get("fecha") or fecha_str or "").strip()
+    hora_str = ""
+    f_iso = str(fecha_str or "")[:10]
+    m_dt = re.match(r"(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?", fecha_raw)
+    if m_dt:
+        f_iso = m_dt.group(1)
+        if m_dt.group(2):
+            hora_str = m_dt.group(2)
+    if not hora_str and p.get("fecha_utc"):
+        try:
+            dt_u = datetime.fromisoformat(str(p.get("fecha_utc")).replace("Z", "+00:00"))
+            if dt_u.tzinfo is None:
+                dt_u = dt_u.replace(tzinfo=timezone.utc)
+            dt_pe = dt_u.astimezone(timezone(timedelta(hours=-5)))
+            f_iso = dt_pe.strftime("%Y-%m-%d")
+            hora_str = dt_pe.strftime("%H:%M")
+        except Exception:
+            pass
+    parts = f_iso.split("-")
+    if len(parts) == 3:
+        dia_s = str(int(parts[2])) if parts[2].isdigit() else parts[2]
+        mes_s = meses_es.get(parts[1], parts[1])
+        return f"{dia_s} {mes_s}, {hora_str}" if hora_str else f"{dia_s} {mes_s}, {parts[0]}"
+    return fecha_str
+
+
+def _format_expected_line_card(p: dict, cat_code: str) -> str:
+    """Devuelve una línea limpia y concisa de proyección esperada para la tarjeta visual."""
+    prom = str(p.get("promedio_mercado_valor") or p.get("stat_projection_label") or "").strip()
+    if prom and prom.lower() != "datos insuficientes" and len(prom) <= 72:
+        return prom
+    just = str(p.get("justificacion") or "").strip()
+    if just and "Membresía VIP" not in just:
+        # Acortar a primera oración limpia
+        first_s = re.split(r"(?<=[.!?])\s+", just)[0].strip()
+        return first_s[:74] + ("…" if len(first_s) > 74 else "")
+    xg_l = p.get("xg_local")
+    xg_v = p.get("xg_visita")
+    if xg_l is not None and xg_v is not None:
+        return f"Goles esperados: {float(xg_l):.2f} vs {float(xg_v):.2f}"
+    defaults = {
+        "CORNERS": "Proyección basada en promedios reales Casa/Visita (últ. 5).",
+        "CARDS": "Proyección basada en disciplina real Casa/Visita (últ. 5).",
+        "GOALS": "Proyección Poisson con capacidad de gol Casa/Visita.",
+        "BTTS": "Proyección ofensiva y defensiva real Casa/Visita.",
+        "WINNER": "Ventaja estadística verificada por rachas y splits Casa/Visita.",
+    }
+    return defaults.get(cat_code, "Análisis estadístico verificado (PredicXion IA).")
+
+
+def generar_imagen_top3_card(fecha_str: str, picks: list, modo: str = "resultados") -> bytes:
     """
-    Renderiza en memoria una imagen PNG de alta resolución (1280x1220) con la MISMA interfaz
-    del apartado Top 3 de la aplicación web:
-    - Columna 1: #Rank + Liga + Escudos Circulares con Iniciales + Equipos.
-    - Columna 2 (Caja Central): Categoría + Jugada Recomendada + % Confidence + Barra Neón + Explicación concisa (SIN CUOTAS).
-    - Columna 3 (Caja Derecha): Sello WIN / LOSS + Marcador Final grande + Conteo real completo sin recortes.
+    Renderiza en memoria una tarjeta visual PNG compacta y nítida (estilo tarjeta oscura de alto impacto)
+    con escudos reales desde static/logos/*.png, sin espacio vacío sobrante:
+    - modo='pronosticos': 3 tarjetas con #1/#2/#3, Liga + Escudos + Equipos + Hora, Categoría + Pick + % Confianza + Barra Neón + Proyección.
+    - modo='resultados': mismo diseño + Caja Derecha WIN / LOSS con marcador final y conteo real verificado.
     """
     try:
         import io
         from PIL import Image, ImageDraw, ImageFont
 
-        W, H = 1280, 1220
-        img = Image.new("RGB", (W, H), (8, 18, 16))
+        items = list(picks or [])[:3]
+        if not items:
+            return b""
+
+        es_resultados = (modo == "resultados")
+        W = 1280
+        header_h = 74
+        card_h = 192
+        gap = 14
+        footer_h = 44
+        pad_x = 28
+        H = header_h + len(items) * card_h + max(0, len(items) - 1) * gap + footer_h + 18
+
+        img = Image.new("RGBA", (W, H), (7, 13, 15, 255))
         draw = ImageDraw.Draw(img)
 
         def _load_font(bold=False, size=20, mono=False):
@@ -23622,18 +24285,24 @@ def generar_imagen_resultados_top5(fecha_str: str, picks_liquidados: list) -> by
                 candidates = [
                     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
                     "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+                    "C:\\Windows\\Fonts\\consolab.ttf",
+                    "C:\\Windows\\Fonts\\lucon.ttf",
                 ]
             elif bold:
                 candidates = [
                     "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
                     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                    "C:\\Windows\\Fonts\\segoeuib.ttf",
+                    "C:\\Windows\\Fonts\\arialbd.ttf",
                 ]
             else:
                 candidates = [
                     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
                     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
                     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                    "C:\\Windows\\Fonts\\segoeui.ttf",
+                    "C:\\Windows\\Fonts\\arial.ttf",
                 ]
             for c in candidates:
                 if os.path.exists(c):
@@ -23643,203 +24312,286 @@ def generar_imagen_resultados_top5(fecha_str: str, picks_liquidados: list) -> by
                         pass
             return ImageFont.load_default()
 
-        f_title = _load_font(bold=True, size=30)
-        f_sub = _load_font(bold=False, size=18)
-        f_badge = _load_font(bold=True, size=18, mono=True)
+        def _text_w(txt, fnt):
+            bbox = draw.textbbox((0, 0), str(txt), font=fnt)
+            return bbox[2] - bbox[0]
+
+        def _draw_centered_text(cx, y, txt, fnt, fill):
+            tw = _text_w(txt, fnt)
+            draw.text((int(cx - tw / 2), int(y)), str(txt), font=fnt, fill=fill)
+
+        def _paste_team_crest(team_name, comp_code, cx, cy, size=50):
+            png_path = _resolve_local_logo_png_path(team_name, competition_code=comp_code)
+            if png_path:
+                try:
+                    with Image.open(png_path) as logo_im:
+                        logo_rgba = logo_im.convert("RGBA")
+                        logo_rgba.thumbnail((size, size), Image.Resampling.LANCZOS)
+                        lw, lh = logo_rgba.size
+                        px = int(cx - lw / 2)
+                        py = int(cy - lh / 2)
+                        img.alpha_composite(logo_rgba, (px, py))
+                        return True
+                except Exception:
+                    pass
+            # Fallback limpio con círculo de color determinista e iniciales centradas
+            pal = [
+                ((16, 95, 72), (52, 211, 153)),
+                ((30, 64, 135), (96, 165, 250)),
+                ((136, 29, 52), (251, 113, 133)),
+                ((146, 64, 14), (251, 191, 36)),
+                ((88, 28, 135), (192, 132, 252)),
+            ]
+            c_fill, c_out = pal[sum(ord(ch) for ch in str(team_name or "T")) % len(pal)]
+            r = size // 2
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=c_fill, outline=c_out, width=2)
+            ini = _build_team_initials(team_name or "EQ")[:2]
+            f_ini = _load_font(bold=True, size=16)
+            _draw_centered_text(cx, cy - 10, ini, f_ini, (255, 255, 255))
+            return False
+
+        f_hdr = _load_font(bold=True, size=22)
+        f_hdr_sub = _load_font(bold=False, size=14)
+        f_pill = _load_font(bold=True, size=15, mono=True)
         f_rank = _load_font(bold=True, size=24)
-        f_liga = _load_font(bold=True, size=14)
-        f_shield = _load_font(bold=True, size=15)
-        f_team = _load_font(bold=True, size=16)
-        f_cat = _load_font(bold=True, size=13, mono=True)
+        f_liga = _load_font(bold=True, size=13)
+        f_team = _load_font(bold=True, size=15)
+        f_vs = _load_font(bold=True, size=13)
+        f_dt = _load_font(bold=False, size=12)
+        f_cat = _load_font(bold=True, size=12, mono=True)
         f_mkt = _load_font(bold=True, size=22)
-        f_conf = _load_font(bold=True, size=26)
-        f_just = _load_font(bold=False, size=14)
-        f_win = _load_font(bold=True, size=18)
-        f_score = _load_font(bold=True, size=32)
-        f_stat = _load_font(bold=True, size=15)
+        f_mkt_sm = _load_font(bold=True, size=18)
+        f_conf = _load_font(bold=True, size=28)
+        f_conf_lbl = _load_font(bold=False, size=12)
+        f_exp = _load_font(bold=False, size=13)
+        f_cta = _load_font(bold=True, size=13)
+        f_win = _load_font(bold=True, size=17)
+        f_score = _load_font(bold=True, size=30)
+        f_stat = _load_font(bold=False, size=13)
+        f_footer = _load_font(bold=False, size=13)
 
-        draw.rounded_rectangle([20, 20, W - 20, H - 20], radius=28, fill=(8, 18, 16), outline=(16, 185, 129), width=2)
+        # Marco exterior sutil
+        draw.rounded_rectangle([10, 10, W - 10, H - 10], radius=22, fill=(9, 16, 19), outline=(22, 64, 52), width=2)
 
-        partes_f = fecha_str.split("-")
-        fecha_bonita = f"{partes_f[2]}.{partes_f[1]}.{partes_f[0]}" if len(partes_f) == 3 else fecha_str
-        ganadas = sum(1 for p in picks_liquidados if p.get("estado") == "GANADA")
-        perdidas = sum(1 for p in picks_liquidados if p.get("estado") == "PERDIDA")
-        total_p = max(1, ganadas + perdidas)
-        pct_acierto = round((ganadas / total_p) * 100)
+        # Cabecera compacta
+        partes_f = str(fecha_str or "").split("-")
+        fecha_bonita = f"{partes_f[2]}.{partes_f[1]}.{partes_f[0]}" if len(partes_f) == 3 else str(fecha_str)
 
-        draw.text((52, 42), "Top 3 Pronósticos del Día • Balance de Jornada", font=_load_font(bold=True, size=26), fill=(255, 255, 255))
-        draw.text((52, 84), f"Jornada: {fecha_bonita}  •  Resultados Oficiales Verificados", font=f_sub, fill=(148, 163, 184))
+        draw.ellipse([32, 28, 44, 40], fill=(34, 197, 94))
+        hdr_title = "PREDICXION IA  •  TOP 3 RESULTADOS" if es_resultados else "PREDICXION IA  •  TOP 3 DEL DÍA"
+        draw.text((54, 21), hdr_title, font=f_hdr, fill=(248, 250, 252))
+        hdr_sub = f"Jornada {fecha_bonita}  •  Verificación Oficial" if es_resultados else f"Jornada {fecha_bonita}  •  Selecciones de Alta Confianza"
+        draw.text((54, 48), hdr_sub, font=f_hdr_sub, fill=(148, 163, 184))
 
-        badge_rect = [W - 435, 42, W - 46, 108]
-        draw.rounded_rectangle(badge_rect, radius=16, fill=(11, 43, 32), outline=(0, 230, 118), width=2)
-        draw.text((W - 415, 64), f"{pct_acierto}% EFECTIVIDAD ({ganadas} WIN / {perdidas} LOSS)", font=f_badge, fill=(0, 230, 118))
+        if es_resultados:
+            ganadas = sum(1 for p in items if p.get("estado") == "GANADA")
+            total_p = max(1, len(items))
+            pct_acierto = round((ganadas / total_p) * 100)
+            pill_txt = f"{ganadas}/{total_p} VERDES  •  {pct_acierto}%"
+            pill_color = (34, 197, 94) if ganadas >= 2 else ((251, 191, 36) if ganadas == 1 else (244, 63, 94))
+            pill_bg = (10, 42, 30) if ganadas >= 2 else (42, 20, 24)
+        else:
+            pill_txt = f"TOP 3  •  {fecha_bonita}"
+            pill_color = (52, 211, 153)
+            pill_bg = (10, 42, 30)
 
-        draw.line([(48, 134), (W - 48, 134)], fill=(20, 60, 48), width=2)
+        pw = _text_w(pill_txt, f_pill) + 34
+        px1, py1, px2, py2 = W - pad_x - pw, 22, W - pad_x, 58
+        draw.rounded_rectangle([px1, py1, px2, py2], radius=12, fill=pill_bg, outline=pill_color, width=2)
+        _draw_centered_text((px1 + px2) / 2, py1 + 10, pill_txt, f_pill, pill_color)
 
-        y_top = 154
-        card_h = 184
-        gap = 16
+        # Renderizar cada tarjeta
+        y_top = header_h + 6
+        for idx, p in enumerate(items, 1):
+            estado = str(p.get("estado") or "").upper()
+            es_win = (estado == "GANADA")
+            es_loss = (estado == "PERDIDA")
 
-        for idx, p in enumerate(picks_liquidados[:5], 1):
-            es_win = (p.get("estado") == "GANADA")
-            b_color = (0, 230, 118) if es_win else (244, 63, 94)
-            bg_outer = (7, 26, 20) if es_win else (26, 13, 18)
-            draw.rounded_rectangle([46, y_top, W - 46, y_top + card_h], radius=22, fill=bg_outer, outline=b_color, width=2)
+            if es_resultados:
+                card_outline = (22, 101, 68) if es_win else ((136, 32, 56) if es_loss else (51, 65, 85))
+                card_bg = (12, 21, 24) if es_win else ((22, 14, 19) if es_loss else (15, 23, 30))
+            else:
+                card_outline = (22, 101, 68)
+                card_bg = (12, 21, 24)
 
-            # 1. Badge #Rank (Izquierda)
-            rank_bg = (15, 41, 30) if es_win else (42, 18, 25)
-            draw.rounded_rectangle([64, y_top + 48, 122, y_top + 136], radius=14, fill=rank_bg, outline=b_color, width=1)
-            draw.text((78, y_top + 78), f"#{idx}", font=f_rank, fill=b_color)
+            draw.rounded_rectangle([pad_x, y_top, W - pad_x, y_top + card_h], radius=18, fill=card_bg, outline=card_outline, width=2)
 
-            # 2. Bloque Escudos y Equipos (Columna 1 estilo app web)
+            # 1. Badge #1 / #2 / #3 estilo cuadrado verde oscuro (izquierda)
+            bx1, by1, bx2, by2 = pad_x + 18, y_top + 48, pad_x + 86, y_top + 144
+            draw.rounded_rectangle([bx1, by1, bx2, by2], radius=14, fill=(14, 44, 32), outline=(22, 130, 82), width=1)
+            _draw_centered_text((bx1 + bx2) / 2, by1 + 33, f"#{idx}", f_rank, (52, 211, 153))
+
+            # 2. Columna Equipos + Escudos reales
             partido_str = str(p.get("partido") or f"{p.get('local', 'Local')} vs {p.get('visitante', 'Visita')}")
             if " vs " in partido_str:
                 loc_n, vis_n = [x.strip() for x in partido_str.split(" vs ", 1)]
             else:
-                loc_n, vis_n = partido_str, "Rival"
+                loc_n, vis_n = str(p.get("local") or partido_str), str(p.get("visitante") or "Rival")
 
-            liga_str = str(p.get("liga") or "Fútbol Oficial")[:30]
-            draw.text((142, y_top + 22), liga_str, font=f_liga, fill=(148, 163, 184))
+            team_area_x1 = pad_x + 102
+            team_area_x2 = 468
+            team_center_x = (team_area_x1 + team_area_x2) / 2
+            loc_cx = team_area_x1 + 80
+            vis_cx = team_area_x2 - 80
 
-            # Escudo Local
-            ini_l = (loc_n.split()[0][0] + (loc_n.split()[-1][0] if len(loc_n.split()) > 1 else loc_n[1:2])).upper()
-            draw.ellipse([168, y_top + 52, 214, y_top + 98], fill=(16, 95, 72), outline=(52, 211, 153), width=2)
-            draw.text((180, y_top + 66), ini_l[:2], font=f_shield, fill=(255, 255, 255))
-            loc_short = loc_n[:14] + ("…" if len(loc_n) > 14 else "")
-            draw.text((142, y_top + 106), loc_short, font=f_team, fill=(255, 255, 255))
+            liga_str = str(p.get("liga") or "Fútbol Oficial")[:32]
+            _draw_centered_text(team_center_x, y_top + 16, liga_str, f_liga, (148, 163, 184))
 
-            draw.text((254, y_top + 68), "vs", font=f_liga, fill=(100, 116, 139))
+            comp_code = p.get("codigo_liga")
+            crest_cy = y_top + 76
+            _paste_team_crest(loc_n, comp_code, loc_cx, crest_cy, size=50)
+            _paste_team_crest(vis_n, comp_code, vis_cx, crest_cy, size=50)
+            _draw_centered_text(team_center_x, crest_cy - 8, "VS", f_vs, (100, 116, 139))
 
-            # Escudo Visitante
-            ini_v = (vis_n.split()[0][0] + (vis_n.split()[-1][0] if len(vis_n.split()) > 1 else vis_n[1:2])).upper()
-            draw.ellipse([306, y_top + 52, 352, y_top + 98], fill=(30, 64, 135), outline=(96, 165, 250), width=2)
-            draw.text((318, y_top + 66), ini_v[:2], font=f_shield, fill=(255, 255, 255))
-            vis_short = vis_n[:14] + ("…" if len(vis_n) > 14 else "")
-            draw.text((284, y_top + 106), vis_short, font=f_team, fill=(255, 255, 255))
+            loc_short = loc_n[:16] + ("…" if len(loc_n) > 16 else "")
+            vis_short = vis_n[:16] + ("…" if len(vis_n) > 16 else "")
+            _draw_centered_text(loc_cx, y_top + 114, loc_short, f_team, (248, 250, 252))
+            _draw_centered_text(vis_cx, y_top + 114, vis_short, f_team, (248, 250, 252))
 
-            draw.text((195, y_top + 142), f"{fecha_bonita}", font=f_cat, fill=(148, 163, 184))
+            dt_label = _format_card_match_datetime(p, fecha_str)
+            _draw_centered_text(team_center_x, y_top + 150, dt_label, f_dt, (148, 163, 184))
 
-            # 3. Columna 2: Caja Central de Señal Estadística (sin cuotas)
-            cx1, cy1, cx2, cy2 = 430, y_top + 16, W - 330, y_top + card_h - 16
-            draw.rounded_rectangle([cx1, cy1, cx2, cy2], radius=16, fill=(11, 26, 22), outline=(16, 95, 70), width=1)
+            # 3. Caja Central de Pronóstico (se expande a la derecha si es modo pronósticos)
+            cx1 = 482
+            cx2 = (W - pad_x - 236) if es_resultados else (W - pad_x - 18)
+            cy1 = y_top + 16
+            cy2 = y_top + card_h - 16
+            draw.rounded_rectangle([cx1, cy1, cx2, cy2], radius=14, fill=(10, 19, 22), outline=(24, 52, 48), width=1)
 
             sel_txt = str(p.get("seleccion") or p.get("mercado") or "Selección Oficial")
             cat_code, _ = _clasificar_categoria_mercado(sel_txt)
-            cat_labels = {
-                "CARDS": "CARDS • TARJETAS",
-                "CORNERS": "CORNERS • CÓRNERS",
-                "GOALS": "GOALS • GOLES",
-                "BTTS": "BTTS • AMBOS ANOTAN",
-                "WINNER": "WINNER • DOBLE OPORTUNIDAD / GANADOR"
+            cat_map = {
+                "CORNERS": ("CORNERS", (52, 211, 153)),
+                "CARDS": ("CARDS", (250, 204, 21)),
+                "GOALS": ("GOALS", (74, 222, 128)),
+                "BTTS": ("BTTS", (56, 189, 248)),
+                "WINNER": ("WINNER", (163, 230, 53)),
             }
-            cat_lbl = cat_labels.get(cat_code, "GOALS • GOLES")
-            draw.text((cx1 + 18, cy1 + 14), cat_lbl, font=f_cat, fill=(52, 211, 153))
+            cat_lbl, cat_col = cat_map.get(cat_code, ("GOALS", (74, 222, 128)))
+            draw.ellipse([cx1 + 20, cy1 + 19, cx1 + 28, cy1 + 27], fill=cat_col)
+            draw.text((cx1 + 35, cy1 + 16), cat_lbl, font=f_cat, fill=cat_col)
 
-            prob_str = str(p.get("probabilidad") or "84%").replace("%", "").strip()
+            prob_raw = str(p.get("probabilidad") or "80%").replace("%", "").strip()
             try:
-                conf_num = int(float(prob_str))
+                conf_num = int(round(float(prob_raw)))
             except Exception:
-                conf_num = 84
-            draw.text((cx2 - 78, cy1 + 12), f"{conf_num}%", font=f_conf, fill=(0, 230, 118))
+                conf_num = 80
+            conf_num = max(50, min(99, conf_num))
 
-            f_mkt_use = _load_font(bold=True, size=18) if len(sel_txt) > 34 else f_mkt
-            sel_display = sel_txt[:52] + ("…" if len(sel_txt) > 52 else "")
-            draw.text((cx1 + 18, cy1 + 40), sel_display, font=f_mkt_use, fill=(255, 255, 255))
+            conf_str = f"{conf_num}%"
+            conf_w = _text_w(conf_str, f_conf)
+            draw.text((cx2 - 22 - conf_w, cy1 + 12), conf_str, font=f_conf, fill=(248, 250, 252))
+            lbl_w = _text_w("Confianza", f_conf_lbl)
+            draw.text((cx2 - 22 - lbl_w, cy1 + 46), "Confianza", font=f_conf_lbl, fill=(148, 163, 184))
 
-            # Barra de progreso neón
-            bar_x1, bar_y1, bar_x2, bar_y2 = cx1 + 18, cy1 + 76, cx2 - 18, cy1 + 86
-            draw.rounded_rectangle([bar_x1, bar_y1, bar_x2, bar_y2], radius=5, fill=(6, 40, 30))
-            fill_w = int((bar_x2 - bar_x1) * min(0.96, max(0.55, conf_num / 100.0)))
-            draw.rounded_rectangle([bar_x1, bar_y1, bar_x1 + fill_w, bar_y2], radius=5, fill=(0, 230, 118))
+            max_pick_chars = 36 if es_resultados else 52
+            f_pick_use = f_mkt_sm if len(sel_txt) > (26 if es_resultados else 38) else f_mkt
+            sel_disp = sel_txt[:max_pick_chars] + ("…" if len(sel_txt) > max_pick_chars else "")
+            draw.text((cx1 + 20, cy1 + 40), sel_disp, font=f_pick_use, fill=(255, 255, 255))
 
-            just_raw = str(p.get("justificacion") or p.get("stat_projection_label") or "Análisis estadístico basado en promedios reales de los últimos 5 partidos.")
-            if len(just_raw) > 68:
-                just_line1 = just_raw[:68].rsplit(" ", 1)[0]
-                just_line2 = just_raw[len(just_line1):].strip()[:68]
-                if len(just_raw[len(just_line1):].strip()) > 68:
-                    just_line2 = just_line2[:65] + "…"
-                draw.text((cx1 + 18, cy1 + 98), just_line1, font=f_just, fill=(203, 213, 225))
-                draw.text((cx1 + 18, cy1 + 118), just_line2, font=f_just, fill=(148, 163, 184))
-            else:
-                draw.text((cx1 + 18, cy1 + 104), just_raw, font=f_just, fill=(203, 213, 225))
+            # Barra de progreso neón (verde brillante estilo Oddster)
+            bar_x1, bar_y1, bar_x2, bar_y2 = cx1 + 20, cy1 + 82, cx2 - 20, cy1 + 92
+            draw.rounded_rectangle([bar_x1, bar_y1, bar_x2, bar_y2], radius=5, fill=(22, 42, 38))
+            fill_w = max(24, int((bar_x2 - bar_x1) * (conf_num / 100.0)))
+            bar_col = (74, 222, 128) if conf_num >= 75 else (163, 230, 53)
+            draw.rounded_rectangle([bar_x1, bar_y1, bar_x1 + fill_w, bar_y2], radius=5, fill=bar_col)
 
-            # 4. Columna 3: Caja Derecha WIN / LOSS + Marcador + Conteo completo sin recortar "totales"
-            rx1, ry1, rx2, ry2 = W - 314, y_top + 16, W - 64, y_top + card_h - 16
-            r_bg = (9, 34, 25) if es_win else (44, 15, 23)
-            draw.rounded_rectangle([rx1, ry1, rx2, ry2], radius=16, fill=r_bg, outline=b_color, width=2)
+            # Línea inferior de proyección + marca
+            exp_txt = _format_expected_line_card(p, cat_code)
+            max_exp_chars = 48 if es_resultados else 72
+            if len(exp_txt) > max_exp_chars:
+                exp_txt = exp_txt[:max_exp_chars - 1] + "…"
+            draw.text((cx1 + 20, cy1 + 114), exp_txt, font=f_exp, fill=(148, 163, 184))
 
-            ic_x, ic_y = rx1 + 78, ry1 + 28
-            draw.ellipse([ic_x - 11, ic_y - 11, ic_x + 11, ic_y + 11], fill=b_color)
-            if es_win:
-                draw.line([(ic_x - 5, ic_y + 1), (ic_x - 1, ic_y + 5), (ic_x + 6, ic_y - 4)], fill=(8, 18, 16), width=3)
-                draw.text((ic_x + 18, ry1 + 16), "WIN", font=f_win, fill=b_color)
-            else:
-                draw.line([(ic_x - 5, ic_y - 5), (ic_x + 5, ic_y + 5)], fill=(8, 18, 16), width=3)
-                draw.line([(ic_x - 5, ic_y + 5), (ic_x + 5, ic_y - 5)], fill=(8, 18, 16), width=3)
-                draw.text((ic_x + 18, ry1 + 16), "LOSS", font=f_win, fill=b_color)
+            cta_txt = "Ver análisis ›"
+            cta_w = _text_w(cta_txt, f_cta)
+            draw.text((cx2 - 20 - cta_w, cy1 + 114), cta_txt, font=f_cta, fill=(74, 222, 128))
 
-            res_raw = str(p.get("resultado") or "")
-            sel_lower = sel_txt.lower()
-            marc_cand = str(p.get("marcador_final") or "")
-            if not marc_cand or "-" not in marc_cand:
-                m_sc = re.search(r'(\d+\s*-\s*\d+)', res_raw)
-                if m_sc:
-                    marc_cand = m_sc.group(1).replace(" ", "").replace("-", " - ")
+            # 4. Caja Derecha WIN / LOSS (solo modo resultados)
+            if es_resultados:
+                rx1 = W - pad_x - 222
+                rx2 = W - pad_x - 16
+                ry1 = y_top + 16
+                ry2 = y_top + card_h - 16
+                r_center_x = (rx1 + rx2) / 2
+
+                b_color = (74, 222, 128) if es_win else ((244, 63, 94) if es_loss else (148, 163, 184))
+                r_bg = (9, 34, 24) if es_win else ((40, 14, 22) if es_loss else (22, 30, 42))
+                draw.rounded_rectangle([rx1, ry1, rx2, ry2], radius=14, fill=r_bg, outline=b_color, width=2)
+
+                status_lbl = "WIN" if es_win else ("LOSS" if es_loss else "PUSH")
+                ic_x, ic_y = int(r_center_x - 30), ry1 + 30
+                draw.ellipse([ic_x - 10, ic_y - 10, ic_x + 10, ic_y + 10], fill=b_color)
+                if es_win:
+                    draw.line([(ic_x - 5, ic_y + 1), (ic_x - 1, ic_y + 5), (ic_x + 5, ic_y - 4)], fill=(8, 18, 16), width=3)
+                elif es_loss:
+                    draw.line([(ic_x - 4, ic_y - 4), (ic_x + 4, ic_y + 4)], fill=(255, 255, 255), width=2)
+                    draw.line([(ic_x - 4, ic_y + 4), (ic_x + 4, ic_y - 4)], fill=(255, 255, 255), width=2)
+                draw.text((ic_x + 16, ry1 + 19), status_lbl, font=f_win, fill=b_color)
+
+                res_raw = str(p.get("resultado") or "")
+                sel_lower = sel_txt.lower()
+                marc_cand = str(p.get("marcador_final") or "")
+                if not marc_cand or "-" not in marc_cand:
+                    m_sc = re.search(r"(\d+\s*-\s*\d+)", res_raw)
+                    if m_sc:
+                        marc_cand = m_sc.group(1).replace(" ", "").replace("-", " - ")
+                    else:
+                        marc_cand = "—"
+
+                tot_g = p.get("total_goals")
+                if tot_g is None and "-" in marc_cand:
+                    try:
+                        tot_g = sum(int(x.strip()) for x in marc_cand.split("-"))
+                    except Exception:
+                        tot_g = None
+
+                c_val = p.get("corners_totales")
+                if c_val is None:
+                    m_c = re.search(r"(\d+)\s*(?:córner|corner)", res_raw, re.IGNORECASE)
+                    if m_c:
+                        c_val = m_c.group(1)
+
+                t_val = p.get("tarjetas_totales")
+                if t_val is None:
+                    m_t = re.search(r"(\d+)\s*(?:tarjeta|card)", res_raw, re.IGNORECASE)
+                    if m_t:
+                        t_val = m_t.group(1)
+
+                if (cat_code == "CORNERS" or "córner" in sel_lower or "corner" in sel_lower) and c_val is not None:
+                    sub_stat_str = f"Total córners: {c_val}"
+                elif (cat_code == "CARDS" or "tarjeta" in sel_lower or "card" in sel_lower) and t_val is not None:
+                    sub_stat_str = f"Total tarjetas: {t_val}"
+                elif tot_g is not None:
+                    sub_stat_str = f"Total goles: {tot_g}"
                 else:
-                    marc_cand = "2 - 1" if es_win else "0 - 1"
+                    sub_stat_str = "Resultado oficial"
 
-            tot_g = None
-            if "-" in marc_cand:
-                try:
-                    tot_g = sum([int(x.strip()) for x in marc_cand.split("-")])
-                except Exception:
-                    pass
-
-            c_val = p.get("corners_totales")
-            if c_val is None:
-                m_c = re.search(r'(\d+)\s*(?:córner|corner)', res_raw, re.IGNORECASE)
-                if m_c:
-                    c_val = m_c.group(1)
-
-            t_val = p.get("tarjetas_totales")
-            if t_val is None:
-                m_t = re.search(r'(\d+)\s*(?:tarjeta|card)', res_raw, re.IGNORECASE)
-                if m_t:
-                    t_val = m_t.group(1)
-
-            if cat_code == "CORNERS" or "córner" in sel_lower or "corner" in sel_lower:
-                c_num = str(c_val) if c_val is not None else ("10" if es_win else "8")
-                main_val_str = f"{c_num} córners"
-                sub_val_str = marc_cand
-            elif cat_code == "CARDS" or "tarjeta" in sel_lower or "card" in sel_lower:
-                t_num = str(t_val) if t_val is not None else ("4" if es_win else "2")
-                main_val_str = f"{t_num} tarjetas"
-                sub_val_str = marc_cand
-            else:
-                main_val_str = marc_cand
-                if tot_g is not None:
-                    sub_val_str = f"{tot_g} {'gol' if tot_g == 1 else 'goles'}"
-                else:
-                    sub_val_str = f"{p.get('total_goals', 3)} goles"
-
-            # Renderizado centrado con tipografía de alto impacto
-            f_main_use = _load_font(bold=True, size=24) if len(main_val_str) > 10 else f_score
-            score_x = rx1 + max(16, (250 - len(main_val_str) * (14 if len(main_val_str) > 10 else 18)) // 2)
-            draw.text((score_x, ry1 + 54), main_val_str, font=f_main_use, fill=(255, 255, 255))
-
-            det_x = rx1 + max(14, (250 - len(sub_val_str) * 9) // 2)
-            draw.text((det_x, ry1 + 106), sub_val_str, font=f_stat, fill=(226, 232, 240))
+                _draw_centered_text(r_center_x, ry1 + 60, marc_cand, f_score, (255, 255, 255))
+                _draw_centered_text(r_center_x, ry1 + 114, sub_stat_str, f_stat, (203, 213, 225))
 
             y_top += card_h + gap
 
-        draw.text((52, H - 48), "predicxion-ia.onrender.com  •  Análisis Estadístico Real & Resultados Oficiales", font=f_sub, fill=(100, 116, 139))
+        # Pie limpio
+        draw.text((pad_x + 4, H - 36), "predicxion-ia.onrender.com  •  Análisis Estadístico Real & Resultados Oficiales", font=f_footer, fill=(100, 116, 139))
 
+        out_rgb = img.convert("RGB")
         buf = io.BytesIO()
-        img.save(buf, format="PNG", optimize=True)
+        out_rgb.save(buf, format="PNG", optimize=True)
         return buf.getvalue()
     except Exception as exc:
-        logger.error("Error generando imagen PNG de resultados Top 3: %s", exc)
+        logger.error("Error generando imagen PNG Top 3 (modo=%s): %s", modo, exc)
         return b""
+
+
+def generar_imagen_resultados_top5(fecha_str: str, picks_liquidados: list) -> bytes:
+    """Wrapper compatible hacia atrás para generar la tarjeta visual PNG de resultados del Top 3."""
+    return generar_imagen_top3_card(fecha_str, picks_liquidados, modo="resultados")
+
+
+def generar_imagen_pronosticos_top3(fecha_str: str, picks_pronosticos: list) -> bytes:
+    """Genera la tarjeta visual PNG de pronósticos del Top 3 (sin caja WIN/LOSS) para Telegram."""
+    return generar_imagen_top3_card(fecha_str, picks_pronosticos, modo="pronosticos")
 
 def ejecutar_envio_automatico_resultados_top5(target_date: str, picks_liquidados: list, force: bool = False, motivo: str = "AUTO_3_DE_3_FINALIZADOS"):
     """
@@ -23878,20 +24630,29 @@ def ejecutar_envio_automatico_resultados_top5(target_date: str, picks_liquidados
             return False, "Faltan credenciales TELEGRAM_BOT_TOKEN o TELEGRAM_CHANNEL_ID."
 
         ganadas = sum(1 for p in finalizados if p.get("estado") == "GANADA")
-        perdidas = sum(1 for p in finalizados if p.get("estado") == "PERDIDA")
-        pct = round((ganadas / max(1, len(finalizados))) * 100, 1)
+        total_fin = len(finalizados)
+        medals = ["🥇", "🥈", "🥉"]
+        hdr_emoji = "🔥" if ganadas >= 2 else "📊"
 
+        # Pie de foto ultra limpio: solo las jugadas (los equipos y marcadores ya salen en la imagen PNG)
         caption_lines = [
-            f"🏆 <b>BALANCE DE JORNADA • TOP 3 ({target_date})</b> 🏆",
-            f"📈 <b>Efectividad del Día:</b> {pct}% ({ganadas} Aciertos de {len(finalizados)} partidos)\n",
+            f"<b>{ganadas}/{total_fin} verdes de hoy</b> {hdr_emoji}\n"
         ]
-        for idx, h in enumerate(finalizados[:5], 1):
-            ico = "✅ WIN" if h.get("estado") == "GANADA" else "❌ LOSS"
-            liga_h = h.get("liga") or ""
-            liga_tag = f" ({liga_h})" if liga_h else ""
-            caption_lines.append(f"{idx}. ⚽ <b>{h.get('partido')}</b>{liga_tag}")
-            caption_lines.append(f"   🎯 <b>{h.get('seleccion')}</b> — <b>{ico}</b> (<i>{h.get('resultado')}</i>)\n")
-        caption_lines.append("📲 <i>Consulta los análisis de hoy en: <a href='https://predicxion-ia.onrender.com'>predicxion-ia.onrender.com</a></i>")
+        for idx, h in enumerate(finalizados[:3]):
+            est = str(h.get("estado") or "").upper()
+            ico = "✅" if est == "GANADA" else ("❌" if est == "PERDIDA" else "⚪")
+            sel_h = h.get("seleccion") or h.get("mercado") or "Selección Oficial"
+            caption_lines.append(f"{medals[idx]} {sel_h} {ico}")
+
+        caption_lines.append("")
+        if ganadas == total_fin and total_fin > 0:
+            caption_lines.append("Otro pleno 📊")
+        elif ganadas >= 2:
+            caption_lines.append("Jornada en positivo 📊")
+        else:
+            caption_lines.append("Balance verificado del día 📊")
+        caption_lines.append("Predicciones para mañana ya disponibles aquí")
+        caption_lines.append("➡️ https://predicxion-ia.onrender.com 👀")
         caption_text = "\n".join(caption_lines)
 
         png_bytes = generar_imagen_resultados_top5(target_date, finalizados)
@@ -23901,7 +24662,7 @@ def ejecutar_envio_automatico_resultados_top5(target_date: str, picks_liquidados
                 resp = requests.post(
                     url_photo,
                     data={"chat_id": channel_id, "caption": caption_text, "parse_mode": "HTML"},
-                    files={"photo": (f"top5_resultados_{target_date}.png", png_bytes, "image/png")},
+                    files={"photo": (f"top3_resultados_{target_date}.png", png_bytes, "image/png")},
                     timeout=18
                 )
                 if resp.status_code == 200:
@@ -25637,10 +26398,23 @@ def create_app() -> Flask:
                         "id": saved_id,
                         "fecha": fecha_str,
                         "partido": partido_nombre,
+                        "local": saved_d.get("local") or item.get("local"),
+                        "visitante": saved_d.get("visitante") or item.get("visitante"),
                         "liga": saved_d.get("liga") or item["liga"],
+                        "codigo_liga": saved_d.get("codigo_liga") or item.get("codigo_liga"),
+                        "fecha_programada": saved_d.get("fecha_programada") or item.get("fecha_programada") or fecha_str,
+                        "fecha_utc": saved_d.get("fecha_utc") or item.get("fecha_utc") or "",
                         "seleccion": saved_d.get("seleccion") or item["seleccion"],
+                        "mercado": saved_d.get("mercado") or saved_d.get("seleccion") or item["seleccion"],
+                        "probabilidad": saved_d.get("probabilidad") or item.get("probabilidad") or "80%",
+                        "justificacion": saved_d.get("justificacion") or item.get("justificacion") or item.get("stat_projection_label") or "",
+                        "stat_projection_label": saved_d.get("stat_projection_label") or item.get("stat_projection_label") or item.get("promedio_mercado_valor") or "",
+                        "promedio_mercado_valor": saved_d.get("promedio_mercado_valor") or item.get("promedio_mercado_valor") or "",
                         "cuota": str(saved_d.get("cuota") or item["cuota"]),
                         "resultado": saved_d.get("resultado", "Finalizado"),
+                        "marcador_final": saved_d.get("marcador_final") or "",
+                        "corners_totales": saved_d.get("corners_totales"),
+                        "tarjetas_totales": saved_d.get("tarjetas_totales"),
                         "estado": saved_d["estado"],
                         "verificado": True
                     })
@@ -25665,10 +26439,24 @@ def create_app() -> Flask:
                 "id": doc_id,
                 "fecha": fecha_str,
                 "partido": partido_nombre,
+                "local": item.get("local"),
+                "visitante": item.get("visitante"),
                 "liga": item["liga"],
+                "codigo_liga": item.get("codigo_liga"),
+                "fecha_programada": item.get("fecha_programada") or fecha_str,
+                "fecha_utc": item.get("fecha_utc") or "",
                 "seleccion": item["seleccion"],
+                "mercado": item.get("mercado") or item["seleccion"],
+                "probabilidad": item.get("probabilidad") or "80%",
+                "justificacion": item.get("justificacion") or item.get("stat_projection_label") or "",
+                "stat_projection_label": item.get("stat_projection_label") or item.get("promedio_mercado_valor") or "",
+                "promedio_mercado_valor": item.get("promedio_mercado_valor") or "",
                 "cuota": item["cuota"],
                 "resultado": resultado_texto,
+                "marcador_final": f"{real_stats.get('score_home', 0)} - {real_stats.get('score_away', 0)}" if (real_stats and real_stats.get("finished")) else "",
+                "total_goals": (int(real_stats.get("score_home", 0) or 0) + int(real_stats.get("score_away", 0) or 0)) if (real_stats and real_stats.get("finished")) else None,
+                "corners_totales": (real_stats or {}).get("corners_total"),
+                "tarjetas_totales": (real_stats or {}).get("cards_total"),
                 "estado": estado_final,
                 "verificado": (estado_final in ("GANADA", "PERDIDA", "EMPATE")),
                 "fuente_resultado": ((real_stats or {}).get("source") if estado_final in ("GANADA", "PERDIDA", "EMPATE") else None)
@@ -25694,31 +26482,35 @@ def create_app() -> Flask:
         return resultados_auditados
 
     # Hilo demonio 24/7 que liquida automáticamente el Top 3 conforme acaban los partidos cada día
-    # y envía automáticamente la captura PNG de resultados a Telegram VIP cuando terminan los 3 partidos
+    # y envía automáticamente la captura PNG de resultados a Telegram VIP 15 min después del pitazo final
     def _loop_auto_auditoria():
-        time.sleep(15)
+        time.sleep(20)
         while True:
             try:
+                # 1. Hoy y ayer respetan la ventana de seguridad de 15 minutos post-partido
+                Top3RotationManager.check_and_send_finished_results_15m(wait_minutes=15, force=False)
+
+                # 2. Recuperar jornadas pasadas (2 a 5 días atrás) si quedaron pendientes tras reinicio
                 hoy = get_current_operational_date()
                 dt_hoy = datetime.strptime(hoy, "%Y-%m-%d")
-                # Revisar últimos 5 días pasados (recupera jornadas pendientes tras reinicio) + HOY
-                fechas_revisar = [(dt_hoy - timedelta(days=d)).strftime("%Y-%m-%d") for d in range(5, 0, -1)] + [hoy]
-                for f_rev in fechas_revisar:
+                fechas_pasadas = [(dt_hoy - timedelta(days=d)).strftime("%Y-%m-%d") for d in range(5, 1, -1)]
+                for f_rev in fechas_pasadas:
                     if _ya_enviado_resultados_top5_fecha(f_rev):
                         continue
                     res_f = _auditar_y_liquidar_fecha(f_rev)
                     if not res_f:
                         continue
                     fin_cnt = sum(1 for r in res_f if r.get("estado") in ("GANADA", "PERDIDA", "EMPATE"))
-                    motivo_env = "AUTO_3_PARTIDOS_FINALIZADOS" if f_rev == hoy else "AUTO_CIERRE_JORNADA_RECUPERADA"
-                    ok_env, msg_env = ejecutar_envio_automatico_resultados_top5(f_rev, res_f, force=False, motivo=motivo_env)
+                    ok_env, msg_env = ejecutar_envio_automatico_resultados_top5(
+                        f_rev, res_f, force=False, motivo="AUTO_CIERRE_JORNADA_RECUPERADA"
+                    )
                     logger.info(
                         "[AutoResultadosTG] fecha=%s finalizados=%d/%d enviado=%s detalle=%s",
                         f_rev, fin_cnt, len(res_f), ok_env, msg_env
                     )
             except Exception as ex_aud:
                 logger.warning("[AutoResultadosTG] Error en ciclo auto-auditoría: %s", ex_aud)
-            time.sleep(300)  # Revisa cada 5 minutos para enviar resultados apenas terminen todos los partidos
+            time.sleep(300)  # Revisa cada 5 minutos
 
     if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true":
         threading.Thread(target=_loop_auto_auditoria, daemon=True).start()
@@ -25943,6 +26735,16 @@ def create_app() -> Flask:
         png_bytes = generar_imagen_resultados_top5(req_fecha, historial)
         if not png_bytes:
             return jsonify({"success": False, "error": "No se pudo generar la imagen de resultados."}), 500
+        return Response(png_bytes, mimetype="image/png")
+
+    @app.route("/api/v1/top3/forecast-image", methods=["GET"])
+    def get_top3_forecast_image():
+        """Devuelve la captura visual (PNG) de los pronósticos del Top 3 de la jornada activa o solicitada."""
+        req_fecha = (request.args.get("fecha") or "").strip() or Top3RotationManager.get_published_match_date()
+        picks = Top3RotationManager.get_published_picks_for_date(req_fecha) or _construir_top5_de_fecha(req_fecha)
+        png_bytes = generar_imagen_pronosticos_top3(req_fecha, picks)
+        if not png_bytes:
+            return jsonify({"success": False, "error": "No se pudo generar la imagen de pronósticos del Top 3."}), 500
         return Response(png_bytes, mimetype="image/png")
 
     @app.route("/api/v1/vip/telegram-auditoria/broadcast", methods=["POST"])
@@ -26393,15 +27195,17 @@ def create_app() -> Flask:
             proximos = list(_FIXTURES_BY_DATE_INDEX.get(fecha_ref, [])) or list(ALL_FIXTURES_POOL[:30])
 
             streaks = []
-            vh = globals().get("VERIFIED_TEAM_HISTORY") or {}
+            SportsAnalyticsEngine.rebuild_verified_history_index()
             for fx in proximos:
                 if not is_competition_enabled(fx.get("codigo_liga", ""), fx.get("liga", "")):
                     continue
                 partido_str = f"{fx.get('local')} vs {fx.get('visitante')}"
                 liga_str = fx.get("liga") or "Competición Oficial"
+                code_fx = fx.get("codigo_liga") or ""
+                _, f_fx = resolve_match_local_date(fx)
                 for team_n in (fx.get("local", ""), fx.get("visitante", "")):
-                    hist = [m for m in (vh.get(_norm_equipo(team_n)) or []) if not m.get("simulado") and m.get("gf") is not None and m.get("gc") is not None]
-                    hist = sorted(hist, key=lambda x: str(x.get("fecha") or ""))[-8:]
+                    h5 = SportsAnalyticsEngine.get_verified_last_5_matches(team_n, before_date=f_fx or fecha_ref, competition_code=code_fx)
+                    hist = [m for m in (h5.get("partidos") or []) if m.get("gf") is not None and m.get("gc") is not None]
                     n = len(hist)
                     if n < 3:
                         continue
@@ -26410,11 +27214,13 @@ def create_app() -> Flask:
                     btts_c = sum(1 for m in hist if int(m["gf"]) > 0 and int(m["gc"]) > 0)
                     wins_c = sum(1 for m in hist if str(m.get("resultado") or "") == "V")
                     avg_g = round(sum(int(m["gf"]) + int(m["gc"]) for m in hist) / n, 2)
+                    c_list = [float(m["corners"]) + float(m.get("corners_concedidos") or 0) for m in hist if m.get("corners") is not None and m.get("corners_concedidos") is not None]
+                    over9c = sum(1 for c in c_list if c >= 9.0)
 
-                    if over25 / n >= 0.70:
+                    if over25 / n >= 0.75:
                         streaks.append({
                             "categoria": "over_goles", "equipo": team_n, "liga": liga_str,
-                            "racha": f"{over25} de {n} partidos verificados Over 2.5",
+                            "racha": f"{over25} de últimos {n} partidos Over 2.5",
                             "hit_rate": f"{round(over25 / n * 100, 1)}%",
                             "promedio": f"{avg_g} goles/partido",
                             "proximo_partido": partido_str,
@@ -26422,10 +27228,10 @@ def create_app() -> Flask:
                             "cuota_justa": round(1.0 / max(0.2, over25 / n), 2),
                             "muestra_n": n, "tipo_dato": "REAL_VERIFICADO", "icono": "🔥"
                         })
-                    if under25 / n >= 0.70:
+                    if under25 / n >= 0.75:
                         streaks.append({
                             "categoria": "valla_invicta", "equipo": team_n, "liga": liga_str,
-                            "racha": f"{under25} de {n} partidos verificados Under 2.5",
+                            "racha": f"{under25} de últimos {n} partidos Under 2.5",
                             "hit_rate": f"{round(under25 / n * 100, 1)}%",
                             "promedio": f"{avg_g} goles/partido",
                             "proximo_partido": partido_str,
@@ -26433,7 +27239,7 @@ def create_app() -> Flask:
                             "cuota_justa": round(1.0 / max(0.2, under25 / n), 2),
                             "muestra_n": n, "tipo_dato": "REAL_VERIFICADO", "icono": "🛡️"
                         })
-                    if wins_c / n >= 0.70:
+                    if wins_c / n >= 0.75:
                         streaks.append({
                             "categoria": "victorias", "equipo": team_n, "liga": liga_str,
                             "racha": f"{wins_c} victorias en últimos {n} partidos",
@@ -26447,13 +27253,24 @@ def create_app() -> Flask:
                     if btts_c / n >= 0.75:
                         streaks.append({
                             "categoria": "ambos_anotan", "equipo": team_n, "liga": liga_str,
-                            "racha": f"Ambos anotan en {btts_c} de {n} partidos",
+                            "racha": f"Ambos anotan en {btts_c} de últimos {n} partidos",
                             "hit_rate": f"{round(btts_c / n * 100, 1)}%",
                             "promedio": f"{avg_g} goles/partido",
                             "proximo_partido": partido_str,
                             "mercado_recomendado": "Ambos Equipos Anotan (Sí)",
                             "cuota_justa": round(1.0 / max(0.25, btts_c / n), 2),
                             "muestra_n": n, "tipo_dato": "REAL_VERIFICADO", "icono": "🎯"
+                        })
+                    if len(c_list) >= 4 and (over9c / len(c_list)) >= 0.75:
+                        streaks.append({
+                            "categoria": "corners", "equipo": team_n, "liga": liga_str,
+                            "racha": f"{over9c} de {len(c_list)} partidos con +8.5 córners",
+                            "hit_rate": f"{round(over9c / len(c_list) * 100, 1)}%",
+                            "promedio": f"{round(sum(c_list) / len(c_list), 1)} córners/partido",
+                            "proximo_partido": partido_str,
+                            "mercado_recomendado": "Más de 8.5 Córners",
+                            "cuota_justa": round(1.0 / max(0.25, over9c / len(c_list)), 2),
+                            "muestra_n": len(c_list), "tipo_dato": "REAL_VERIFICADO", "icono": "🚩"
                         })
 
             if categoria != "todas":
@@ -26612,21 +27429,23 @@ def create_app() -> Flask:
                     continue
                 an = analytics.generate_institutional_analysis(fx)
                 p_princ = an.get("pronostico_principal") or {}
+                sel_mkt = p_princ.get("seleccion") or "Más de 1.5 goles"
                 prob_val = float(re.sub(r"[^0-9.]", "", str(p_princ.get("probabilidad") or "65")) or 65.0)
-                cuota_justa = round(100.0 / max(10.0, prob_val), 2)
+                val_ev = TheOddsAPIService.evaluar_valor_pick(sel_mkt, loc, vis, prob_val, liga=fx.get("liga") or fx.get("codigo_liga") or "")
                 f_prog, f_dia = resolve_match_local_date(fx)
                 comparisons.append({
                     "partido": f"{loc} vs {vis}",
                     "liga": fx.get("liga") or "Competición Oficial",
                     "fecha": f"{f_dia} {(f_prog or '')[11:16]}".strip(),
-                    "mercado": p_princ.get("seleccion") or "Más de 1.5 goles",
+                    "mercado": sel_mkt,
                     "prob_modelo": f"{round(prob_val, 1)}%",
-                    "cuota_justa": cuota_justa,
-                    "cuota_mercado": None,
-                    "casa": "Referencia Modelo Poisson/Dixon-Coles",
-                    "edge_ev": "Cuota justa verificada",
-                    "veredicto": "ALTA PROBABILIDAD" if prob_val >= 72.0 else "VALOR EQUILIBRADO",
-                    "explicacion": p_princ.get("justificacion") or f"Cuota justa implícita @{cuota_justa} según modelo cuantitativo."
+                    "cuota_justa": val_ev["cuota_justa"],
+                    "cuota_mercado": val_ev["cuota_mercado"],
+                    "casa": val_ev["casa"] or "Referencia Modelo Poisson/Dixon-Coles",
+                    "edge_ev": val_ev["edge_ev"],
+                    "tiene_valor_positivo": val_ev["tiene_valor_positivo"],
+                    "veredicto": val_ev["veredicto"],
+                    "explicacion": p_princ.get("justificacion") or f"Cuota justa implícita @{val_ev['cuota_justa']} según modelo cuantitativo."
                 })
             return jsonify({
                 "success": True,
@@ -27189,11 +28008,33 @@ def create_app() -> Flask:
 
             cmp_a = _resumen_cmp(fx_a)
             cmp_b = _resumen_cmp(fx_b)
+
+            # Proteger paywall VIP: si el usuario es free, no revelar el pick principal de los Top 3 #1/#2 bloqueados
+            if _plan_de_peticion() == "free":
+                locked_keys = set()
+                for f_chk in {cmp_a.get("fecha_local"), cmp_b.get("fecha_local"), Top3RotationManager.get_published_match_date()}:
+                    if not f_chk:
+                        continue
+                    pub_t3 = Top3RotationManager.get_published_picks_for_date(f_chk) or []
+                    for idx_t3, pt3 in enumerate(pub_t3[:2], 1):
+                        if not pt3.get("es_gratis_telegram"):
+                            if pt3.get("id_partido"):
+                                locked_keys.add(str(pt3.get("id_partido")))
+                            locked_keys.add(
+                                (canonical_team_name(pt3.get("local") or ""), canonical_team_name(pt3.get("visitante") or ""))
+                            )
+                for c_obj in (cmp_a, cmp_b):
+                    c_pair = (canonical_team_name(c_obj.get("local") or ""), canonical_team_name(c_obj.get("visitante") or ""))
+                    if str(c_obj.get("id_partido") or "") in locked_keys or c_pair in locked_keys:
+                        c_obj["pick_principal"] = "🔒 Exclusivo Pase Pro"
+                        c_obj["bloqueado"] = True
+
             ganador = cmp_a if cmp_a["indice_estabilidad"] >= cmp_b["indice_estabilidad"] else cmp_b
             perdedor = cmp_b if ganador is cmp_a else cmp_a
             mas_goles = cmp_a if float(cmp_a.get("xg_total") or 0) >= float(cmp_b.get("xg_total") or 0) else cmp_b
+            g_pick_txt = "pick exclusivo Pase Pro" if ganador.get("bloqueado") else f"{ganador['pick_principal']} con {ganador['confianza_pct']}% de confianza"
             veredicto = (
-                f"Para jugar más seguro conviene {ganador['partido']} ({ganador['pick_principal']} con {ganador['confianza_pct']}% de confianza y {ganador['riesgo_empate_pct']}% de empate, frente a {perdedor['confianza_pct']}% en {perdedor['partido']}). "
+                f"Para jugar más seguro conviene {ganador['partido']} ({g_pick_txt} y {ganador['riesgo_empate_pct']}% de empate, frente a {perdedor['riesgo_empate_pct']}% de empate en {perdedor['partido']}). "
                 f"Si buscas goles, {mas_goles['partido']} proyecta mayor ritmo ({mas_goles['xg_total']} goles esperados)."
             )
             return jsonify({
@@ -27387,12 +28228,12 @@ def create_app() -> Flask:
                 _a_pre = SportsAnalyticsEngine.get_verified_last_5_matches(vis, before_date=fecha_dia_solo, competition_code=code_liga)
                 _need_h = (
                     int(_h_pre.get("muestra_n") or 0) < 5
-                    or not MatchEnrichmentCache._is_last5_fresh(_h_pre.get("partidos") or [], fecha_dia_solo, max_age_days=16)
+                    or not MatchEnrichmentCache._is_last5_fresh(_h_pre.get("partidos") or [], fecha_dia_solo, max_age_days=10, team_name=loc)
                     or _h_pre.get("corners_avg") is None
                 )
                 _need_a = (
                     int(_a_pre.get("muestra_n") or 0) < 5
-                    or not MatchEnrichmentCache._is_last5_fresh(_a_pre.get("partidos") or [], fecha_dia_solo, max_age_days=16)
+                    or not MatchEnrichmentCache._is_last5_fresh(_a_pre.get("partidos") or [], fecha_dia_solo, max_age_days=10, team_name=vis)
                     or _a_pre.get("corners_avg") is None
                 )
                 if _need_h:
@@ -27440,6 +28281,12 @@ def create_app() -> Flask:
             "props_jugadores": props_partido,
             "consenso_dual_ia": analisis.get("consenso_dual_ia", {}),
             "consenso_triple_ia": analisis.get("consenso_dual_ia", {}),
+            "valor_mercado": TheOddsAPIService.evaluar_valor_pick(
+                (analisis.get("pronostico_principal") or {}).get("seleccion") or "",
+                loc, vis,
+                float(re.sub(r"[^0-9.]", "", str((analisis.get("pronostico_principal") or {}).get("probabilidad") or "65")) or 65.0),
+                liga=div_name,
+            ) if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true" else None,
             "resumen_ligero": False,
         }
         _attach_match_logos(item, loc, vis, competition_code=target_fix.get("codigo_liga", "OFL"))
@@ -27538,6 +28385,28 @@ def create_app() -> Flask:
         motivo = str(body.get("motivo") or "CRON_HTTP_22_00_PE")[:60]
         result = DailyAutomationPipeline.run_daily_pipeline(force=force_run, motivo=motivo)
         return jsonify(result), 200
+
+    @app.route("/api/v1/cron/check-top3-results", methods=["POST"])
+    def cron_check_top3_results_endpoint():
+        """
+        Endpoint seguro para GitHub Actions / Render Cron Job.
+        Verifica si los partidos del Top 3 ya terminaron y, tras esperar 15 min,
+        envía automáticamente la tarjeta visual PNG de resultados a Telegram.
+        """
+        expected_token = (os.getenv("CRON_SECRET_TOKEN") or "").strip()
+        provided_token = (
+            request.headers.get("X-Cron-Token")
+            or (request.headers.get("Authorization") or "").replace("Bearer ", "").strip()
+            or (request.args.get("token") or "").strip()
+        )
+        token_ok = bool(expected_token and provided_token and hmac.compare_digest(provided_token, expected_token))
+        if not token_ok and not _verificar_es_admin():
+            return jsonify({"success": False, "error": "No autorizado: configure CRON_SECRET_TOKEN o use sesión de administrador."}), 403
+        body = request.get_json(silent=True) or {}
+        force_run = bool(body.get("force", False))
+        wait_mins = int(body.get("wait_minutes", 15))
+        res = Top3RotationManager.check_and_send_finished_results_15m(wait_minutes=wait_mins, force=force_run)
+        return jsonify(res), 200
 
     @app.route("/api/v1/health", methods=["GET"])
     def health_check():

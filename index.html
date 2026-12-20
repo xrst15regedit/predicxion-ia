@@ -537,7 +537,7 @@
                 <div id="welcome-view" class="flex-1 flex flex-col justify-center items-center text-center max-w-xl mx-auto py-12">
                     <i class="fa-solid fa-chart-pie text-4xl text-accentGreen mb-4"></i>
                     <h2 class="text-2xl font-black text-white m-0">Centro de Pronósticos</h2>
-                    <p class="text-xs text-slate-400 mt-2">Selecciona un partido del menú lateral o del carrusel para auditar los 7 Pilares Cuantitativos y la simulación Monte Carlo de 10,000 partidos.</p>
+                    <p class="text-xs text-slate-400 mt-2">Selecciona un partido del menú lateral o del carrusel para auditar los 6 Pilares Cuantitativos y la simulación Monte Carlo de 10,000 partidos.</p>
                 </div>
 
                 <!-- CARRUSEL DE PRONÓSTICOS DESTACADOS INTEGRADO EN CARTELERA -->
@@ -1169,6 +1169,7 @@
         async function cerrarSesion() {
             if (window.fbSignOut && window.fbAuth) await window.fbSignOut(window.fbAuth);
             window.currentUserState = { logueado: false, nombre: '', email: '', token: null, esVip: false, esAdmin: false, plan: "free" };
+            localStorage.removeItem('predicxion_user_state');
             localStorage.removeItem('predicxion_admin_pin');
             localStorage.removeItem('predicxion_admin_activo');
             actualizarUI();
@@ -1206,6 +1207,8 @@
             });
             const lockA = document.getElementById('lock-analisis-nav');
             if (lockA) lockA.innerHTML = candado;
+            const lockP = document.getElementById('lock-parlays-nav');
+            if (lockP) lockP.innerHTML = candado;
 
             const btnV = document.getElementById('btn-abrir-vip');
             if (btnV) btnV.classList.toggle('hidden', esVipVal);
@@ -2449,7 +2452,8 @@
 
             let html = '';
             listaDestacados.forEach((item, idx) => {
-                const bloqueadoGratis = (!esVip && idx >= 3);
+                const esTop3Bloq = (typeof esPartidoBloqueadoTop3 === 'function') && esPartidoBloqueadoTop3(item);
+                const bloqueadoGratis = (!esVip && (idx >= 3 || esTop3Bloq));
                 const loc = esc(item.local || '');
                 const vis = esc(item.visitante || '');
                 const stks = item.organizacion_stakazos || {};
@@ -3317,6 +3321,32 @@
 
                     
                     
+                    <!-- DETECTOR DE VALOR REAL (+EV% CONTRA CUOTAS DE CASAS) -->
+                    ${(item.valor_mercado && item.valor_mercado.disponible) ? `
+                        <div class="${item.valor_mercado.tiene_valor_positivo
+                            ? 'bg-gradient-to-r from-emerald-950/75 via-cardDark to-baseDark border border-emerald-500/50'
+                            : 'bg-baseDark/90 border border-cardBorder'} rounded-2xl p-3.5 shadow-lg flex items-center justify-between flex-wrap gap-3">
+                            <div class="flex items-center gap-2.5">
+                                <div class="w-8 h-8 rounded-xl ${item.valor_mercado.tiene_valor_positivo ? 'bg-emerald-500/20 border-emerald-500/40 text-accentGreen' : 'bg-slate-800 border-slate-700 text-slate-300'} border flex items-center justify-center text-sm">
+                                    <i class="fa-solid ${item.valor_mercado.tiene_valor_positivo ? 'fa-gem' : 'fa-scale-balanced'}"></i>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] font-black uppercase tracking-wider block ${item.valor_mercado.tiene_valor_positivo ? 'text-accentGreen' : 'text-slate-400'}">
+                                        ${item.valor_mercado.tiene_valor_positivo ? '💎 DETECTOR DE VALOR REAL (+EV DETECTADO)' : '📊 COMPARATIVA DE CUOTA REAL DE MERCADO'}
+                                    </span>
+                                    <div class="text-xs text-slate-200 font-medium mt-0.5">
+                                        Casa (${esc(item.valor_mercado.casa_apuestas || 'Mercado')}): <strong class="text-white font-mono">@${Number(item.valor_mercado.cuota_mercado || 0).toFixed(2)}</strong>
+                                        <span class="text-slate-500 mx-1.5">vs</span>
+                                        Cuota justa IA: <strong class="text-cyan-300 font-mono">@${Number(item.valor_mercado.cuota_justa || 0).toFixed(2)}</strong>
+                                    </div>
+                                </div>
+                            </div>
+                            <span class="text-xs font-mono font-black px-3 py-1 rounded-xl border ${item.valor_mercado.tiene_valor_positivo ? 'bg-emerald-950 text-accentGreen border-emerald-500/50' : 'bg-slate-900 text-slate-300 border-slate-700'}">
+                                ${Number(item.valor_mercado.edge_pct || 0) >= 0 ? '+' : ''}${Number(item.valor_mercado.edge_pct || 0).toFixed(1)}% EV
+                            </span>
+                        </div>
+                    ` : ''}
+
                     <!-- ALERTA DE TRAMPA DE FAVORITO (TRAP MATCH WARNING) -->
                     ${(item.alerta_trampa && item.alerta_trampa.activa) ? `
                         <div class="bg-gradient-to-r from-amber-950/70 via-cardDark to-baseDark border border-amber-500/50 rounded-2xl p-4 shadow-xl space-y-2">
@@ -3413,7 +3443,7 @@
                         </div>
                     </div>
 
-                    <!-- 2. DESGLOSE 7 PILARES CUANTITATIVOS DETALLADOS -->
+                    <!-- 2. DESGLOSE 6 PILARES CUANTITATIVOS DETALLADOS -->
                     <div>
                         <h4 class="text-xs font-black uppercase text-slate-400 mb-2.5 tracking-wider flex items-center justify-between">
                             <span class="flex items-center gap-1.5"><i class="fa-solid fa-layer-group text-cyan-400"></i> 2. Desglose de los 6 Pilares Cuantitativos</span>
@@ -3917,7 +3947,8 @@
                     local_a: _mA.local || '', vis_a: _mA.visitante || '', fecha_a: (_mA.fecha || '').slice(0, 10),
                     local_b: _mB.local || '', vis_b: _mB.visitante || '', fecha_b: (_mB.fecha || '').slice(0, 10)
                 });
-                const res = await fetch(`${API_BASE}/api/v1/partidos/comparar?${_qsCmp.toString()}`);
+                const _hdrsCmp = (typeof authHeaders === 'function') ? await authHeaders() : {};
+                const res = await fetch(`${API_BASE}/api/v1/partidos/comparar?${_qsCmp.toString()}`, { headers: _hdrsCmp });
                 d = await res.json();
             } catch (err) {
                 if (out) out.innerHTML = `<span class="text-rose-400 text-xs">Error de conexión al comparar partidos. Intenta nuevamente.</span>`;
@@ -3929,6 +3960,13 @@
             }
             const a = d.partido_a;
             const b = d.partido_b;
+            const esVipCmp = verificarEsVip();
+            const bloqA = !esVipCmp && (a.bloqueado || (typeof esPartidoBloqueadoTop3 === 'function' && esPartidoBloqueadoTop3(a)));
+            const bloqB = !esVipCmp && (b.bloqueado || (typeof esPartidoBloqueadoTop3 === 'function' && esPartidoBloqueadoTop3(b)));
+            const pickATxt = bloqA ? '🔒 Exclusivo Pase Pro' : a.pick_principal;
+            const pickBTxt = bloqB ? '🔒 Exclusivo Pase Pro' : b.pick_principal;
+            const confATxt = bloqA ? '🔒' : `${a.confianza_pct}%`;
+            const confBTxt = bloqB ? '🔒' : `${b.confianza_pct}%`;
             const winA = d.mas_estable === a.id_partido;
             const filaCmp = (label, valA, valB, numA, numB, menorMejor = false) => {
                 const aGana = numA !== null && numB !== null && (menorMejor ? numA < numB : numA > numB);
@@ -3947,20 +3985,20 @@
                             ${generarEscudoEquipoHtml(a.local || a.partido, true, a.logo_local, null, "w-7 h-7", "text-[9px]")}
                             <div class="min-w-0">
                                 <div class="text-xs font-black text-white truncate">${esc(a.partido)} ${winA ? '<span class="text-accentGreen">🏆</span>' : ''}</div>
-                                <div class="text-[10px] text-slate-400 truncate">${esc(a.liga)} • Pick: <strong class="text-accentGreen">${esc(a.pick_principal)}</strong></div>
+                                <div class="text-[10px] text-slate-400 truncate">${esc(a.liga)} • Pick: <strong class="${bloqA ? 'text-amber-400' : 'text-accentGreen'}">${esc(pickATxt)}</strong></div>
                             </div>
                         </div>
-                        <span class="font-mono text-xs font-black text-accentGreen">${a.confianza_pct}%</span>
+                        <span class="font-mono text-xs font-black ${bloqA ? 'text-amber-400' : 'text-accentGreen'}">${confATxt}</span>
                     </div>
                     <div class="bg-baseDark border ${!winA ? 'border-accentGreen/60' : 'border-cardBorder'} rounded-xl p-3 flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2 min-w-0">
                             ${generarEscudoEquipoHtml(b.local || b.partido, true, b.logo_local, null, "w-7 h-7", "text-[9px]")}
                             <div class="min-w-0">
                                 <div class="text-xs font-black text-white truncate">${esc(b.partido)} ${!winA ? '<span class="text-accentGreen">🏆</span>' : ''}</div>
-                                <div class="text-[10px] text-slate-400 truncate">${esc(b.liga)} • Pick: <strong class="text-accentGreen">${esc(b.pick_principal)}</strong></div>
+                                <div class="text-[10px] text-slate-400 truncate">${esc(b.liga)} • Pick: <strong class="${bloqB ? 'text-amber-400' : 'text-accentGreen'}">${esc(pickBTxt)}</strong></div>
                             </div>
                         </div>
-                        <span class="font-mono text-xs font-black text-accentGreen">${b.confianza_pct}%</span>
+                        <span class="font-mono text-xs font-black ${bloqB ? 'text-amber-400' : 'text-accentGreen'}">${confBTxt}</span>
                     </div>
                 </div>
                 <div class="overflow-x-auto rounded-xl border border-cardBorder bg-baseDark">
@@ -4236,6 +4274,15 @@
                 let htmlCards = '';
                 const top3Slice = (data.top3 || []).slice(0, 3);
                 window.top5DataMemoria = top3Slice;
+                window._top3LockedKeys = new Set();
+                top3Slice.forEach(t => {
+                    const finT = (t.estado_partido === 'GANADA' || t.estado_partido === 'PERDIDA');
+                    if (!esVip && !finT && (t.bloqueado || t.exclusivo_vip || (!t.es_gratis_telegram && Number(t.rank || 0) <= 2))) {
+                        if (t.id_partido) window._top3LockedKeys.add(String(t.id_partido));
+                        const kNom = `${String(t.local || '').trim().toLowerCase()}|${String(t.visitante || '').trim().toLowerCase()}`;
+                        if (kNom !== '|') window._top3LockedKeys.add(kNom);
+                    }
+                });
 
                 if (top3Slice.length > 0 && typeof precargarAudioTexto === 'function') {
                     const pLibre = top3Slice.find(x => x.es_gratis_telegram) || top3Slice[top3Slice.length - 1] || top3Slice[0];
@@ -5213,6 +5260,18 @@
             `;
         }
 
+        function esPartidoBloqueadoTop3(item) {
+            if (!item || !window._top3LockedKeys || window._top3LockedKeys.size === 0) return false;
+            if (item.id_partido && window._top3LockedKeys.has(String(item.id_partido))) return true;
+            const kNom = `${String(item.local || '').trim().toLowerCase()}|${String(item.visitante || '').trim().toLowerCase()}`;
+            if (kNom !== '|' && window._top3LockedKeys.has(kNom)) return true;
+            if (item.partido && String(item.partido).includes(' vs ')) {
+                const [l, v] = String(item.partido).split(' vs ');
+                if (window._top3LockedKeys.has(`${l.trim().toLowerCase()}|${v.trim().toLowerCase()}`)) return true;
+            }
+            return false;
+        }
+
         function renderizarTermometroRachaHtml(item) {
             const ant = item.analisis_partidos_anteriores || {};
             const locAnt = ant.local || {};
@@ -5245,6 +5304,21 @@
                 ? `${visAnt.tiros_puerta_prom}/p`
                 : (visAnt.tiros_puerta_estimado != null ? `${visAnt.tiros_puerta_estimado}/p` : "No estimable");
 
+            // Splits reales Local vs Visitante (Goles y Córners a favor y en contra)
+            const splitLocHtml = (locAnt.partidos_local_n > 0 && locAnt.gf_local_prom != null)
+                ? `<div class="bg-emerald-950/35 border border-emerald-500/25 rounded-xl px-3 py-2 text-[10px] font-mono flex flex-wrap items-center justify-between gap-1.5">
+                        <span class="text-emerald-300 font-bold">🏠 De Local (${locAnt.partidos_local_n}p):</span>
+                        <span class="text-slate-200">${Number(locAnt.gf_local_prom).toFixed(2)} GF / ${Number(locAnt.gc_local_prom ?? 0).toFixed(2)} GC${locAnt.corners_local_prom != null ? ` · 🚩 ${Number(locAnt.corners_local_prom).toFixed(1)} F / ${Number(locAnt.corners_concedidos_local_prom ?? 0).toFixed(1)} C` : ''}</span>
+                   </div>`
+                : '';
+
+            const splitVisHtml = (visAnt.partidos_visita_n > 0 && visAnt.gf_visita_prom != null)
+                ? `<div class="bg-cyan-950/35 border border-cyan-500/25 rounded-xl px-3 py-2 text-[10px] font-mono flex flex-wrap items-center justify-between gap-1.5">
+                        <span class="text-cyan-300 font-bold">✈️ De Visita (${visAnt.partidos_visita_n}p):</span>
+                        <span class="text-slate-200">${Number(visAnt.gf_visita_prom).toFixed(2)} GF / ${Number(visAnt.gc_visita_prom ?? 0).toFixed(2)} GC${visAnt.corners_visita_prom != null ? ` · 🚩 ${Number(visAnt.corners_visita_prom).toFixed(1)} F / ${Number(visAnt.corners_concedidos_visita_prom ?? 0).toFixed(1)} C` : ''}</span>
+                   </div>`
+                : '';
+
             return `
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                     <!-- Racha Local -->
@@ -5269,6 +5343,7 @@
                             <div><span class="text-slate-400 block font-mono">Goles Contra (${nLoc}p)</span><span class="text-white font-bold font-mono">${gcLoc}</span></div>
                             <div><span class="text-slate-400 block font-mono">Tiros Arco</span><span class="text-accentGreen font-bold font-mono">${tpLoc}</span></div>
                         </div>
+                        ${splitLocHtml}
                         ${renderizarListaUltimos5Html(locAnt.ultimos_partidos)}
                     </div>
 
@@ -5294,6 +5369,7 @@
                             <div><span class="text-slate-400 block font-mono">Goles Contra (${nVis}p)</span><span class="text-white font-bold font-mono">${gcVis}</span></div>
                             <div><span class="text-slate-400 block font-mono">Tiros Arco</span><span class="text-cyan-400 font-bold font-mono">${tpVis}</span></div>
                         </div>
+                        ${splitVisHtml}
                         ${renderizarListaUltimos5Html(visAnt.ultimos_partidos)}
                     </div>
                 </div>
