@@ -21,23 +21,34 @@ concurrency:
 jobs:
   daily-sync:
     runs-on: ubuntu-latest
+    env:
+      BASE_URL: ${{ secrets.PREDICXION_BASE_URL || 'https://predicxion-ia.onrender.com' }}
+      CRON_TOKEN: ${{ secrets.CRON_SECRET_TOKEN }}
     steps:
       - name: Despertar servidor Render y verificar salud
         run: |
-          curl -fsS --retry 3 --retry-delay 10 "${{ secrets.PREDICXION_BASE_URL }}/api/v1/health"
+          curl -fsS --max-time 60 --retry 4 --retry-delay 15 "${BASE_URL%/}/api/v1/health"
 
-      - name: Verificar y enviar resultados del Top 3 (15 min post-partido)
+      - name: Verificar y enviar resultados del Top (15 min post-partido)
         run: |
-          curl -fsS -X POST "${{ secrets.PREDICXION_BASE_URL }}/api/v1/cron/check-top3-results" \
-            -H "X-Cron-Token: ${{ secrets.CRON_SECRET_TOKEN }}" \
+          if [ -z "$CRON_TOKEN" ]; then
+            echo "Aviso: CRON_SECRET_TOKEN no configurado en GitHub Secrets; se omite el cron protegido."
+            exit 0
+          fi
+          curl -fsS --max-time 60 -X POST "${BASE_URL%/}/api/v1/cron/check-top3-results" \
+            -H "X-Cron-Token: ${CRON_TOKEN}" \
             -H "Content-Type: application/json" \
             -d '{"wait_minutes": 15, "force": false}'
 
       - name: Ejecutar pipeline diario de 10 pasos (22:00 PE o ejecución manual)
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 3 * * *'
         run: |
+          if [ -z "$CRON_TOKEN" ]; then
+            echo "Aviso: CRON_SECRET_TOKEN no configurado en GitHub Secrets; se omite el cron protegido."
+            exit 0
+          fi
           FORCE_FLAG="${{ github.event.inputs.force || 'false' }}"
-          curl -fsS -X POST "${{ secrets.PREDICXION_BASE_URL }}/api/v1/cron/daily-sync" \
-            -H "X-Cron-Token: ${{ secrets.CRON_SECRET_TOKEN }}" \
+          curl -fsS --max-time 90 -X POST "${BASE_URL%/}/api/v1/cron/daily-sync" \
+            -H "X-Cron-Token: ${CRON_TOKEN}" \
             -H "Content-Type: application/json" \
             -d "{\"force\": ${FORCE_FLAG}, \"motivo\": \"GITHUB_ACTIONS_CRON_PE\"}"

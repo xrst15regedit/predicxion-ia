@@ -230,7 +230,7 @@
                         <i class="fa-solid fa-futbol text-sm"></i> <span>Partidos</span>
                     </button>
                     <button onclick="navegarPestanaPrincipal('top3')" id="nav-tab-top3" class="nav-tab-main px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 border border-cardBorder bg-cardDark text-slate-300 hover:text-white">
-                        <i class="fa-solid fa-trophy text-lime-400"></i> <span>Top 3 del Día</span>
+                        <i class="fa-solid fa-trophy text-lime-400"></i> <span>Top Destacado del Día</span>
                         <span id="lock-top3-nav" class="text-amber-400 text-[10px]"></span>
                     </button>
                     <button onclick="navegarPestanaPrincipal('alternativos')" id="nav-tab-alternativos" class="nav-tab-main px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 border border-cardBorder bg-cardDark text-slate-300 hover:text-white">
@@ -283,10 +283,10 @@
                     <div class="flex flex-col md:flex-row md:items-end justify-between border-b border-emerald-900/50 pb-4 gap-4 relative z-10">
                         <div class="space-y-1">
                             <h2 class="text-3xl sm:text-5xl font-outfit font-black text-white m-0 tracking-tight flex items-center gap-2">
-                                Top <span class="text-[#00e676]">3</span> del Día
+                                Top <span class="text-[#00e676]">Destacado</span> del Día
                             </h2>
                             <p class="text-xs sm:text-sm text-slate-300 m-0 max-w-2xl font-medium">
-                                Las tres predicciones diarias con las señales estadísticas más fuertes, seleccionadas por el motor de predicción.
+                                Las jugadas más sólidas de la jornada calculadas con splits reales Casa/Visita y métricas verificadas.
                             </p>
                         </div>
 
@@ -561,7 +561,7 @@
                     <div class="flex items-center justify-between mb-3 px-1 flex-wrap gap-2">
                         <div class="flex items-center gap-2">
                             <i class="fa-solid fa-bolt text-amber-400 text-xs"></i>
-                            <span class="text-xs font-black uppercase tracking-wider text-slate-200">Pronósticos Destacados del Día</span>
+                            <span class="text-xs font-black uppercase tracking-wider text-slate-200">Pronósticos del Día</span>
                             <span id="destacados-count" class="text-xs text-accentGreen font-bold font-mono">(0)</span>
                         </div>
                         <div class="flex items-center gap-2 flex-wrap">
@@ -1063,7 +1063,10 @@
 
             if (seccionId === 'top3') cargarTop3();
             if (seccionId === 'alternativos') cargarMercadosAlternativosDestacados();
-            if (seccionId === 'parlays') { cargarParlayQuant('balanceada'); }
+            if (seccionId === 'parlays') {
+                if (typeof poblarSelectoresJornada === 'function') poblarSelectoresJornada();
+                cargarParlayQuant('balanceada');
+            }
             if (seccionId === 'anclas') cargarRadarAnclas();
             if (seccionId === 'auditoria') cargarAuditoria();
             if (seccionId === 'cashout') calcularHedgeInteractivo();
@@ -2046,6 +2049,14 @@
             const under45Cards = kp.avg_cards?.under_4_5_pct ?? Math.min(91, Math.max(70, Math.round(avgCardsVal <= 4.2 ? 78 + (4.2 - avgCardsVal) * 5 : 72)));
 
             return {
+                over_1_5: {
+                    val: over15Val,
+                    avg: kp.over_1_5?.league_avg ?? lAvg.over_1_5 ?? 74
+                },
+                over_2_5: {
+                    val: over25Val,
+                    avg: kp.over_2_5?.league_avg ?? lAvg.over_2_5 ?? 56
+                },
                 goals_totals: {
                     rec: recGoals, prob: probGoals,
                     over_15: over15Val, over_25: over25Val, under_35: under35Val,
@@ -2899,23 +2910,26 @@
                         document.getElementById('telemetria-last-sync').innerText = st.last_sync_lima;
                     }
                     const fechaPubBackend = st.fecha_activa_destacados || st.fecha_publicacion || st.top3_fecha_publicada || null;
+                    const rotVer = st.rotacion_version || null;
                     const cambioVersion = Boolean(st.data_version && window.__predicxionDataVersion && st.data_version !== window.__predicxionDataVersion);
                     const cambioFechaPub = Boolean(fechaPubBackend && window.__predicxionFechaPublicada && fechaPubBackend !== window.__predicxionFechaPublicada);
-                    if (cambioVersion || cambioFechaPub) {
+                    const cambioRot = Boolean(rotVer && window.__predicxionRotacionVersion && rotVer !== window.__predicxionRotacionVersion);
+                    if (cambioVersion || cambioFechaPub || cambioRot) {
                         if (st.data_version) window.__predicxionDataVersion = st.data_version;
                         if (fechaPubBackend) window.__predicxionFechaPublicada = fechaPubBackend;
-                        // Limpiar memoria previa de destacados y refrescar carrusel + Top 3 con la misma fecha publicada real
+                        if (rotVer) window.__predicxionRotacionVersion = rotVer;
+                        // Limpiar memoria previa y refrescar automáticamente Carrusel + Top Destacado + Parlays + Escalera sin recargar
                         window.globalDestacadosMemoria = [];
+                        window._detallePartidoCache = {};
                         const partidoAbierto = window.partidoModalActualMemoria ? window.partidoModalActualMemoria.id_partido : null;
                         await cargarDatosCartelera(fechaPubBackend);
                         if (typeof cargarTop3 === 'function') {
                             try { await cargarTop3(fechaPubBackend, true); } catch (e) {}
                         }
-                        if (typeof cargarAuditoriaHistorial === 'function') {
-                            try { cargarAuditoriaHistorial(); } catch (e) {}
+                        if (typeof poblarSelectoresJornada === 'function') {
+                            try { poblarSelectoresJornada(); } catch (e) {}
                         }
                         if (partidoAbierto) {
-                            // Mantener intacto el análisis seleccionado por el usuario
                             const detailEl = document.getElementById('match-detail-view');
                             if (detailEl) detailEl.classList.remove('hidden');
                         }
@@ -2926,9 +2940,12 @@
                         if (fechaPubBackend && !window.__predicxionFechaPublicada) {
                             window.__predicxionFechaPublicada = fechaPubBackend;
                         }
+                        if (rotVer && !window.__predicxionRotacionVersion) {
+                            window.__predicxionRotacionVersion = rotVer;
+                        }
                     }
                 } catch (e) {}
-            }, 60000);
+            }, 30000);
         }
 
         function renderizarSidebar(ligas, filtro = "") {
@@ -3169,7 +3186,7 @@
         }
 
         window._detallePartidoCache = window._detallePartidoCache || {};
-        async function mostrarDetalle(matchId) {
+        async function mostrarDetalle(matchId, hint = null) {
             cambiarModuloPrincipal('partidos');
             document.getElementById('welcome-view')?.classList.add('hidden');
             document.getElementById('carousel-destacados-container')?.classList.add('hidden');
@@ -3179,19 +3196,41 @@
             let item = window._detallePartidoCache[matchId] || null;
             if (!item) {
                 for (const l in globalTodosPartidos) {
-                    const found = (globalTodosPartidos[l] || []).find(x => x.id_partido === matchId);
+                    const found = (globalTodosPartidos[l] || []).find(x => String(x.id_partido) === String(matchId));
                     if (found) { item = found; break; }
                 }
             }
             if (!item) {
-                const dMem = (window.globalDestacadosMemoria || []).find(x => x.id_partido === matchId);
+                const dMem = (window.globalDestacadosMemoria || []).find(x => String(x.id_partido) === String(matchId));
                 if (dMem) item = dMem;
             }
-            if (!item) return;
+            // Si vino desde Top Destacado con ID numérico distinto al del listado local, construir objeto ligero y consultar /detalle
+            if (!item && hint && (hint.local || hint.visitante)) {
+                item = {
+                    id_partido: matchId,
+                    local: hint.local || '',
+                    visitante: hint.visitante || '',
+                    fecha: hint.fecha || '',
+                    resumen_ligero: true,
+                };
+            } else if (!item && matchId) {
+                const tMem = (window.top5DataMemoria || []).find(t => String(t.match_id || t.id_partido) === String(matchId));
+                item = {
+                    id_partido: matchId,
+                    local: tMem?.local || '',
+                    visitante: tMem?.visitante || '',
+                    fecha: tMem?.fecha || '',
+                    resumen_ligero: true,
+                };
+            }
+            if (!item) {
+                v.innerHTML = `<div class="p-8 text-center text-rose-300 text-xs">No se encontró el partido seleccionado.</div>`;
+                return;
+            }
 
-            // Si el partido proviene del calendario resumido (?modo=resumen), cargar detalle completo bajo demanda
+            // Si el partido proviene del calendario resumido (?modo=resumen) o del Top Destacado, cargar detalle completo bajo demanda
             if (item.resumen_ligero || !item.pilares_cuantitativos) {
-                v.innerHTML = `<div class="p-8 text-center text-slate-300 text-xs"><i class="fa-solid fa-spinner fa-spin text-accentGreen text-xl mb-2"></i><p>Cargando análisis cuantitativo de ${esc(item.local)} vs ${esc(item.visitante)}...</p></div>`;
+                v.innerHTML = `<div class="p-8 text-center text-slate-300 text-xs"><i class="fa-solid fa-spinner fa-spin text-accentGreen text-xl mb-2"></i><p>Cargando análisis cuantitativo de ${esc(item.local || 'este partido')} ${item.visitante ? 'vs ' + esc(item.visitante) : ''}...</p></div>`;
                 try {
                     const qDet = `?local=${encodeURIComponent(item.local || '')}&visitante=${encodeURIComponent(item.visitante || '')}&fecha=${encodeURIComponent((item.fecha || '').slice(0, 10))}`;
                     const rDet = await fetch(`${API_BASE}/api/v1/partido/${encodeURIComponent(matchId)}/detalle${qDet}`, { headers: await authHeaders() });
@@ -3200,9 +3239,10 @@
                         if (dJson && dJson.success && dJson.partido) {
                             item = dJson.partido;
                             window._detallePartidoCache[matchId] = item;
+                            if (item.id_partido) window._detallePartidoCache[item.id_partido] = item;
                             // Sincronizar el Pick Principal y datos frescos con el carrusel y la lista lateral (única fuente de verdad)
                             if (Array.isArray(window.globalDestacadosMemoria)) {
-                                const idxD = window.globalDestacadosMemoria.findIndex(x => String(x.id_partido) === String(matchId));
+                                const idxD = window.globalDestacadosMemoria.findIndex(x => String(x.id_partido) === String(item.id_partido) || (String(x.local || '').toLowerCase() === String(item.local || '').toLowerCase() && String(x.visitante || '').toLowerCase() === String(item.visitante || '').toLowerCase()));
                                 if (idxD >= 0) {
                                     window.globalDestacadosMemoria[idxD] = {
                                         ...window.globalDestacadosMemoria[idxD],
@@ -3217,7 +3257,7 @@
                             if (window.globalTodosPartidos) {
                                 for (const lKey in window.globalTodosPartidos) {
                                     const arrL = window.globalTodosPartidos[lKey] || [];
-                                    const idxL = arrL.findIndex(x => String(x.id_partido) === String(matchId));
+                                    const idxL = arrL.findIndex(x => String(x.id_partido) === String(item.id_partido) || (String(x.local || '').toLowerCase() === String(item.local || '').toLowerCase() && String(x.visitante || '').toLowerCase() === String(item.visitante || '').toLowerCase()));
                                     if (idxL >= 0) {
                                         arrL[idxL] = {
                                             ...arrL[idxL],
@@ -3229,9 +3269,14 @@
                                 }
                             }
                         }
+                    } else {
+                        v.innerHTML = `<div class="p-8 text-center text-rose-300 text-xs">No se pudo cargar el análisis del partido (HTTP ${rDet.status}).</div>`;
+                        return;
                     }
                 } catch (eDet) {
                     console.warn("Aviso cargando detalle bajo demanda:", eDet);
+                    v.innerHTML = `<div class="p-8 text-center text-rose-300 text-xs">Error de conexión cargando el análisis. Intenta nuevamente.</div>`;
+                    return;
                 }
             } else {
                 window._detallePartidoCache[matchId] = item;
@@ -4003,14 +4048,15 @@
                 return;
             }
             if (cont) {
+                const nPasos = data.pasos.length;
                 cont.innerHTML = data.pasos.map(p => `
-                    <div class="bg-baseDark border border-emerald-800/60 rounded-xl p-3 space-y-1">
+                    <div class="bg-baseDark border border-emerald-800/60 rounded-xl p-3 space-y-1 px-card-alive">
                         <div class="flex justify-between text-[10px] font-mono text-[#00e676] font-bold"><span>PASO ${p.paso}</span><span>${p.probabilidad}% (@${p.cuota_justa})</span></div>
                         <div class="font-black text-white text-xs truncate">${esc(p.partido)}</div>
                         <div class="text-[11px] text-lime-400 font-bold">${esc(p.mercado)}</div>
                         <div class="text-[10px] text-slate-400 font-mono pt-1 border-t border-cardBorder">S/ ${p.banca_entrada} → <strong class="text-white">S/ ${p.banca_salida}</strong></div>
                     </div>
-                `).join('') + `<div class="col-span-full text-[11px] text-emerald-300 font-mono">Proyección final: <strong>S/ ${data.banca_final_proyectada}</strong> (${data.multiplicador_total}x) • Probabilidad de completar 3 pasos: <strong>${data.probabilidad_completar_pct}%</strong></div>`;
+                `).join('') + `<div class="col-span-full text-[11px] text-emerald-300 font-mono">Jornada <strong>${esc(data.fecha_jornada || '')}</strong> (${nPasos} paso${nPasos === 1 ? '' : 's'}) • Proyección final: <strong>S/ ${data.banca_final_proyectada}</strong> (${data.multiplicador_total}x) • Probabilidad de completar: <strong>${data.probabilidad_completar_pct}%</strong></div>`;
             }
         }
 
@@ -4504,7 +4550,7 @@
                                                 <button onclick="reproducirAudioPartidoTop5(${t.rank})" id="btn-audio-top5-${t.rank}" class="bg-emerald-950/90 hover:bg-emerald-900 text-[#00e676] border border-emerald-500/40 text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer" title="Escuchar explicación por voz">
                                                     <i class="fa-solid fa-volume-high"></i> <span>Voz IA</span>
                                                 </button>
-                                                <button onclick="mostrarDetalle('${t.match_id}')" class="text-xs font-black text-[#00e676] hover:text-lime-300 underline underline-offset-4 flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                                                <button onclick="mostrarDetalle('${esc(t.match_id || t.id_partido || '')}', { local: '${esc(t.local || '').replace(/'/g, "\\'")}', visitante: '${esc(t.visitante || '').replace(/'/g, "\\'")}', fecha: '${esc((t.fecha || '').slice(0, 10))}' })" class="text-xs font-black text-[#00e676] hover:text-lime-300 underline underline-offset-4 flex items-center gap-1 cursor-pointer whitespace-nowrap">
                                                     <span>Ver análisis</span> <i class="fa-solid fa-chevron-right text-[10px]"></i>
                                                 </button>
                                             </div>

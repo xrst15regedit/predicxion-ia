@@ -3866,22 +3866,51 @@ class DualAIEngine:
     _TRIPLE_IA_CACHE = {}
     _TRIPLE_IA_LOCK = threading.RLock()
     _CACHE_TTL_SEC = 6 * 3600
+    _LAST_IA_DIAG = {}
+
+    @classmethod
+    def _find_env_key(cls, exact_names: tuple, keywords: tuple) -> str:
+        for nm in exact_names:
+            val = (os.getenv(nm) or "").strip()
+            if val:
+                return val
+        # Búsqueda flexible por palabras clave (ej. API_KEY_GEMINI, API_KEY_GROK, etc.)
+        for k_env, v_env in os.environ.items():
+            ku = str(k_env or "").upper()
+            vu = str(v_env or "").strip()
+            if not vu or "KEY" not in ku:
+                continue
+            if any(kw in ku for kw in keywords):
+                return vu
+        return ""
 
     @classmethod
     def get_gemini_key(cls):
-        return (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+        return cls._find_env_key(
+            ("GEMINI_API_KEY", "API_KEY_GEMINI", "GOOGLE_API_KEY", "GOOGLE_GEMINI_API_KEY", "GEMINI_KEY"),
+            ("GEMINI",),
+        )
 
     @classmethod
     def get_deepseek_key(cls):
-        return (os.getenv("DEEPSEEK_API_KEY") or "").strip()
+        return cls._find_env_key(
+            ("DEEPSEEK_API_KEY", "API_KEY_DEEPSEEK", "DEEPSEEK_KEY"),
+            ("DEEPSEEK",),
+        )
 
     @classmethod
     def get_grok_key(cls):
-        return (os.getenv("GROQ_API_KEY") or os.getenv("GROK_API_KEY") or os.getenv("XAI_API_KEY") or "").strip()
+        return cls._find_env_key(
+            ("GROQ_API_KEY", "GROK_API_KEY", "XAI_API_KEY", "API_KEY_GROQ", "API_KEY_GROK", "GROK_KEY", "GROQ_KEY"),
+            ("GROQ", "GROK", "XAI"),
+        )
 
     @classmethod
     def _call_gemini_live(cls, api_key: str, prompt: str):
-        for model_id in ("gemini-2.5-flash", "gemini-2.0-flash"):
+        last_status = 0
+        last_model = ""
+        for model_id in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"):
+            last_model = model_id
             try:
                 url_gem = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
                 resp_g = requests.post(
@@ -3890,21 +3919,26 @@ class DualAIEngine:
                         "contents": [{"parts": [{"text": prompt}]}],
                         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 240},
                     },
-                    timeout=7,
+                    timeout=9,
                 )
+                last_status = resp_g.status_code
                 if resp_g.status_code == 200:
                     g_json = resp_g.json()
                     txt = (g_json.get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
                     if txt:
+                        cls._LAST_IA_DIAG["gemini"] = {"ok": True, "status": 200, "model": model_id}
                         return txt, True
                 else:
                     logger.warning("Gemini (%s) HTTP %s: %s", model_id, resp_g.status_code, resp_g.text[:160])
             except Exception as e:
+                last_status = -1
                 logger.warning("Fallo en llamada live a Gemini (%s): %s", model_id, e)
+        cls._LAST_IA_DIAG["gemini"] = {"ok": False, "status": last_status, "model": last_model}
         return None, False
 
     @classmethod
     def _call_deepseek_live(cls, api_key: str, prompt: str):
+        last_status = 0
         try:
             url_ds = "https://api.deepseek.com/chat/completions"
             headers_ds = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
@@ -3917,32 +3951,39 @@ class DualAIEngine:
                 "temperature": 0.2,
                 "max_tokens": 220,
             }
-            resp_ds = requests.post(url_ds, headers=headers_ds, json=payload_ds, timeout=7)
+            resp_ds = requests.post(url_ds, headers=headers_ds, json=payload_ds, timeout=9)
+            last_status = resp_ds.status_code
             if resp_ds.status_code == 200:
                 ds_json = resp_ds.json()
                 txt = (ds_json.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
                 if txt:
+                    cls._LAST_IA_DIAG["deepseek"] = {"ok": True, "status": 200, "model": "deepseek-chat"}
                     return txt, True
             else:
                 logger.warning("DeepSeek HTTP %s: %s", resp_ds.status_code, resp_ds.text[:160])
         except Exception as e:
+            last_status = -1
             logger.warning("Fallo en llamada live a DeepSeek: %s", e)
+        cls._LAST_IA_DIAG["deepseek"] = {"ok": False, "status": last_status, "model": "deepseek-chat"}
         return None, False
 
     @classmethod
     def _call_grok_live(cls, api_key: str, prompt: str):
-        is_groq = api_key.startswith("gsk_") or (bool(os.getenv("GROQ_API_KEY")) and not api_key.startswith("xai-"))
+        is_groq = api_key.startswith("gsk_")
         if is_groq:
             url_api = "https://api.groq.com/openai/v1/chat/completions"
             models_try = ("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
             ia_nombre = "Groq"
         else:
             url_api = "https://api.x.ai/v1/chat/completions"
-            models_try = ("grok-3-mini", "grok-2-latest")
+            models_try = ("grok-3-mini", "grok-3-mini-fast", "grok-3", "grok-2-1212", "grok-2-latest")
             ia_nombre = "Grok"
 
         headers_api = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        last_status = 0
+        last_model = ""
         for model_name in models_try:
+            last_model = model_name
             try:
                 payload_api = {
                     "model": model_name,
@@ -3953,16 +3994,20 @@ class DualAIEngine:
                     "temperature": 0.2,
                     "max_tokens": 220,
                 }
-                resp_x = requests.post(url_api, headers=headers_api, json=payload_api, timeout=7)
+                resp_x = requests.post(url_api, headers=headers_api, json=payload_api, timeout=9)
+                last_status = resp_x.status_code
                 if resp_x.status_code == 200:
                     x_json = resp_x.json()
                     txt = (x_json.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
                     if txt:
+                        cls._LAST_IA_DIAG["grok"] = {"ok": True, "status": 200, "model": model_name, "provider": ia_nombre}
                         return txt, True, ia_nombre
                 else:
                     logger.warning("%s (%s) HTTP %s: %s", ia_nombre, model_name, resp_x.status_code, resp_x.text[:160])
             except Exception as e:
+                last_status = -1
                 logger.warning("Fallo en llamada live a %s (%s): %s", ia_nombre, model_name, e)
+        cls._LAST_IA_DIAG["grok"] = {"ok": False, "status": last_status, "model": last_model, "provider": ia_nombre}
         return None, False, ia_nombre
 
     @classmethod
@@ -24455,9 +24500,13 @@ def _arranque_ratings():
         SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
         ensure_fixtures_date_index(force=True)
         op_hoy = get_current_operational_date()
-        # 1. Enriquecer primero los partidos de HOY con ESPN (rápido, sin cuota restrictiva) para que la cartelera
-        #    y el termómetro de rachas queden listos y rotados en segundos tras el arranque.
-        MatchEnrichmentCache.enrich_calendar_worker(target_date=op_hoy, limit=25)
+        fecha_pub = get_fecha_publicada_para_cartelera()
+        # 1. Enriquecer primero los partidos de la JORNADA PUBLICADA (ej. mañana tras las 22:00 PE) y de HOY con ESPN
+        #    para que tarjetas, córners y rachas ya vengan completos desde la primera carga sin entrar al partido.
+        fechas_enr = [fecha_pub] if fecha_pub == op_hoy else [fecha_pub, op_hoy]
+        for f_enr in fechas_enr:
+            if f_enr:
+                MatchEnrichmentCache.enrich_calendar_worker(target_date=f_enr, limit=25)
         SportsAnalyticsEngine.rebuild_verified_history_index(force=True)
         invalidate_calendar_caches(rebuild_pool=False)
         try:
@@ -25928,6 +25977,32 @@ def create_app() -> Flask:
                         continue
 
                     analisis = analytics.generate_institutional_analysis(fix)
+                    # Sincronizar Pick Principal con el Top Destacado congelado (única fuente de verdad)
+                    try:
+                        _pub_t = Top3RotationManager.get_published_picks_for_date(fecha_dia_solo) or []
+                        _lh_n, _va_n = _norm_equipo(loc), _norm_equipo(vis)
+                        for _fp in _pub_t:
+                            if _norm_equipo(_fp.get("local", "")) == _lh_n and _norm_equipo(_fp.get("visitante", "")) == _va_n:
+                                _pp = analisis.get("pronostico_principal") or {}
+                                _sel_f = _fp.get("mercado") or _fp.get("seleccion")
+                                if _sel_f:
+                                    _pp["seleccion"] = _sel_f
+                                    if _fp.get("probabilidad"):
+                                        _pp["probabilidad"] = _fp["probabilidad"]
+                                    if _fp.get("confidence_pct"):
+                                        _pp["confidence_pct"] = _fp["confidence_pct"]
+                                    if _fp.get("stat_projection_label"):
+                                        _pp["stat_projection_label"] = _fp["stat_projection_label"]
+                                    if _fp.get("justificacion"):
+                                        _pp["justificacion"] = _fp["justificacion"]
+                                    analisis["pronostico_principal"] = _pp
+                                    if isinstance(analisis.get("organizacion_stakazos"), dict) and isinstance(analisis["organizacion_stakazos"].get("nivel_1_base"), dict):
+                                        analisis["organizacion_stakazos"]["nivel_1_base"]["mercado"] = _sel_f
+                                        if _fp.get("probabilidad"):
+                                            analisis["organizacion_stakazos"]["nivel_1_base"]["probabilidad"] = _fp["probabilidad"]
+                                break
+                    except Exception:
+                        pass
 
                     props_loc_list = [dict(p, equipo_partido=loc) for p in (get_players_for_team(loc) or [])[:2]]
                     props_vis_list = [dict(p, equipo_partido=vis) for p in (get_players_for_team(vis) or [])[:2]]
@@ -27780,7 +27855,7 @@ def create_app() -> Flask:
             body = request.get_json(silent=True) or {}
             perfil = (body.get("perfil") or request.args.get("perfil", "balanceada")).lower()
 
-            op_date = get_current_operational_date()
+            op_date = get_fecha_publicada_para_cartelera()
             matches_today = [f for f in ALL_FIXTURES_POOL if is_competition_enabled(f.get("codigo_liga", ""), f.get("liga", "")) and resolve_match_local_date(f)[1] == op_date]
             if not matches_today:
                 fechas_futuras = sorted(list(set(resolve_match_local_date(f)[1] for f in ALL_FIXTURES_POOL if is_competition_enabled(f.get("codigo_liga", ""), f.get("liga", "")) and resolve_match_local_date(f)[1] >= op_date)))
@@ -28349,9 +28424,11 @@ def create_app() -> Flask:
             fecha_pub = get_fecha_publicada_para_cartelera()
             ensure_fixtures_date_index()
             matches = list(_FIXTURES_BY_DATE_INDEX.get(fecha_pub, []))
-            if len(matches) < 3:
+            # Respetar SIEMPRE la jornada publicada activa (ej. si mañana hay 2 partidos, arma escalera de 2 pasos
+            # y NUNCA salta 5 días adelante al 26 de diciembre). Solo busca otra fecha si la jornada activa tiene 0 partidos.
+            if not matches:
                 for _dk in sorted(_FIXTURES_BY_DATE_INDEX.keys()):
-                    if _dk >= fecha_pub and len(_FIXTURES_BY_DATE_INDEX.get(_dk) or []) >= 3:
+                    if _dk >= fecha_pub and _FIXTURES_BY_DATE_INDEX.get(_dk):
                         fecha_pub = _dk
                         matches = list(_FIXTURES_BY_DATE_INDEX[_dk])
                         break
@@ -28727,6 +28804,32 @@ def create_app() -> Flask:
                 logger.debug("Aviso refresco últimos 5 en detalle (%s vs %s): %s", loc, vis, _enr_det_err)
 
         analisis = analytics.generate_institutional_analysis(target_fix)
+        # Sincronizar Pick Principal con el Top Destacado congelado (única fuente de verdad en toda la app)
+        try:
+            _pub_d = Top3RotationManager.get_published_picks_for_date(fecha_dia_solo) or []
+            _lh_d, _va_d = _norm_equipo(loc), _norm_equipo(vis)
+            for _fp in _pub_d:
+                if _norm_equipo(_fp.get("local", "")) == _lh_d and _norm_equipo(_fp.get("visitante", "")) == _va_d:
+                    _pp = analisis.get("pronostico_principal") or {}
+                    _sel_f = _fp.get("mercado") or _fp.get("seleccion")
+                    if _sel_f:
+                        _pp["seleccion"] = _sel_f
+                        if _fp.get("probabilidad"):
+                            _pp["probabilidad"] = _fp["probabilidad"]
+                        if _fp.get("confidence_pct"):
+                            _pp["confidence_pct"] = _fp["confidence_pct"]
+                        if _fp.get("stat_projection_label"):
+                            _pp["stat_projection_label"] = _fp["stat_projection_label"]
+                        if _fp.get("justificacion"):
+                            _pp["justificacion"] = _fp["justificacion"]
+                        analisis["pronostico_principal"] = _pp
+                        if isinstance(analisis.get("organizacion_stakazos"), dict) and isinstance(analisis["organizacion_stakazos"].get("nivel_1_base"), dict):
+                            analisis["organizacion_stakazos"]["nivel_1_base"]["mercado"] = _sel_f
+                            if _fp.get("probabilidad"):
+                                analisis["organizacion_stakazos"]["nivel_1_base"]["probabilidad"] = _fp["probabilidad"]
+                    break
+        except Exception:
+            pass
         # Activar consulta real en paralelo (con caché 6h) a Gemini, DeepSeek y Grok/Groq al auditar un partido
         consenso_live = analisis.get("consenso_dual_ia", {})
         if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true":
@@ -28905,6 +29008,12 @@ def create_app() -> Flask:
             "status": "OPERATIONAL",
             "firebase": "CONNECTED" if db else "OFFLINE",
             "mercadopago": "CONFIGURED" if MP_ACCESS_TOKEN else "PENDING_KEY",
+            "triple_ia_keys": {
+                "gemini": bool(DualAIEngine.get_gemini_key()),
+                "deepseek": bool(DualAIEngine.get_deepseek_key()),
+                "grok": bool(DualAIEngine.get_grok_key()),
+            },
+            "triple_ia_diag": dict(DualAIEngine._LAST_IA_DIAG),
             "timestamp": datetime.now(timezone.utc).isoformat()
         }), 200
 
