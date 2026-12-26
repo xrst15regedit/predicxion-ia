@@ -3920,26 +3920,36 @@ class DualAIEngine:
     def _call_gemini_live(cls, api_key: str, prompt: str):
         if cls._is_circuit_open("gemini"):
             return None, False
+        is_vertex_express = api_key.startswith("AQ.")
         last_status = 0
         last_model = ""
-        for model_id in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"):
+        models_try = (
+            ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash-001")
+            if is_vertex_express
+            else ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash")
+        )
+        for model_id in models_try:
             last_model = model_id
             try:
-                url_gem = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-                resp_g = requests.post(
-                    url_gem,
-                    json={
+                if is_vertex_express:
+                    url_gem = f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model_id}:generateContent?key={api_key}"
+                    payload_gem = {
+                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 260},
+                    }
+                else:
+                    url_gem = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+                    payload_gem = {
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 240},
-                    },
-                    timeout=9,
-                )
+                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 260},
+                    }
+                resp_g = requests.post(url_gem, json=payload_gem, timeout=9)
                 last_status = resp_g.status_code
                 if resp_g.status_code == 200:
                     g_json = resp_g.json()
                     txt = (g_json.get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
                     if txt:
-                        cls._LAST_IA_DIAG["gemini"] = {"ok": True, "status": 200, "model": model_id}
+                        cls._LAST_IA_DIAG["gemini"] = {"ok": True, "status": 200, "model": model_id, "provider": "VertexAI" if is_vertex_express else "AIStudio"}
                         return txt, True
                 else:
                     logger.warning("Gemini (%s) HTTP %s: %s", model_id, resp_g.status_code, resp_g.text[:160])
@@ -3949,62 +3959,13 @@ class DualAIEngine:
             except Exception as e:
                 last_status = -1
                 logger.warning("Fallo en llamada live a Gemini (%s): %s", model_id, e)
-        cls._LAST_IA_DIAG["gemini"] = {"ok": False, "status": last_status, "model": last_model}
+        cls._LAST_IA_DIAG["gemini"] = {"ok": False, "status": last_status, "model": last_model, "provider": "VertexAI" if is_vertex_express else "AIStudio"}
         return None, False
 
     @classmethod
-    def _call_deepseek_live(cls, api_key: str, prompt: str):
-        if cls._is_circuit_open("deepseek"):
-            return None, False
-        last_status = 0
-        try:
-            url_ds = "https://api.deepseek.com/chat/completions"
-            headers_ds = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-            payload_ds = {
-                "model": "deepseek-chat",
-                "messages": [
-                    {"role": "system", "content": "Eres el analista lógico matemático de PredicXion IA. Responde en español en máximo 2 oraciones directas usando únicamente los datos recibidos, sin relleno."},
-                    {"role": "user", "content": prompt},
-                ],
-                "temperature": 0.2,
-                "max_tokens": 220,
-            }
-            resp_ds = requests.post(url_ds, headers=headers_ds, json=payload_ds, timeout=9)
-            last_status = resp_ds.status_code
-            if resp_ds.status_code == 200:
-                ds_json = resp_ds.json()
-                txt = (ds_json.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
-                if txt:
-                    cls._LAST_IA_DIAG["deepseek"] = {"ok": True, "status": 200, "model": "deepseek-chat"}
-                    return txt, True
-            else:
-                logger.warning("DeepSeek HTTP %s: %s", resp_ds.status_code, resp_ds.text[:160])
-                cls._trip_circuit("deepseek", resp_ds.status_code)
-        except Exception as e:
-            last_status = -1
-            logger.warning("Fallo en llamada live a DeepSeek: %s", e)
-        cls._LAST_IA_DIAG["deepseek"] = {"ok": False, "status": last_status, "model": "deepseek-chat"}
-        return None, False
-
-    @classmethod
-    def _call_grok_live(cls, api_key: str, prompt: str):
-        is_groq = api_key.startswith("gsk_")
-        ia_nombre = "Groq" if is_groq else "Grok"
-        if cls._is_circuit_open("grok"):
-            return None, False, ia_nombre
-        if is_groq:
-            url_api = "https://api.groq.com/openai/v1/chat/completions"
-            models_try = (
-                "llama-3.3-70b-versatile",
-                "llama-3.1-8b-instant",
-                "meta-llama/llama-4-scout-17b-16e-instruct",
-                "qwen/qwen3-32b",
-                "openai/gpt-oss-20b",
-            )
-        else:
-            url_api = "https://api.x.ai/v1/chat/completions"
-            models_try = ("grok-3-mini", "grok-3-mini-fast", "grok-3", "grok-2-1212", "grok-2-latest")
-
+    def _call_groq_model(cls, api_key: str, system_prompt: str, prompt: str, models_try: tuple):
+        """Helper limpio para modelos activos gratuitos en Groq (con soporte reasoning_effort para gpt-oss)."""
+        url_api = "https://api.groq.com/openai/v1/chat/completions"
         headers_api = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         last_status = 0
         last_model = ""
@@ -4014,7 +3975,105 @@ class DualAIEngine:
                 payload_api = {
                     "model": model_name,
                     "messages": [
-                        {"role": "system", "content": "Eres el auditor de riesgo deportivo de PredicXion IA. Responde en español en máximo 2 oraciones directas, sin clichés ni relleno."},
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.2,
+                    "max_tokens": 300,
+                }
+                if "gpt-oss" in model_name:
+                    payload_api["reasoning_effort"] = "low"
+                resp_x = requests.post(url_api, headers=headers_api, json=payload_api, timeout=10)
+                last_status = resp_x.status_code
+                if resp_x.status_code == 200:
+                    x_json = resp_x.json()
+                    txt = ((x_json.get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+                    if txt:
+                        return txt, True, model_name, 200
+                else:
+                    logger.warning("Groq (%s) HTTP %s: %s", model_name, resp_x.status_code, resp_x.text[:160])
+                    if resp_x.status_code in (401, 402, 403):
+                        return None, False, model_name, resp_x.status_code
+            except Exception as e:
+                last_status = -1
+                logger.warning("Fallo en llamada live a Groq (%s): %s", model_name, e)
+        return None, False, last_model, last_status
+
+    @classmethod
+    def _call_deepseek_live(cls, api_key: str, prompt: str, groq_fallback_key: str = ""):
+        sys_ds = "Eres el analista lógico matemático de PredicXion IA. Responde en español en máximo 2 oraciones directas usando únicamente los datos recibidos, sin relleno."
+        last_status = 0
+        if api_key and not cls._is_circuit_open("deepseek"):
+            try:
+                url_ds = "https://api.deepseek.com/chat/completions"
+                headers_ds = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+                payload_ds = {
+                    "model": "deepseek-chat",
+                    "messages": [
+                        {"role": "system", "content": sys_ds},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.2,
+                    "max_tokens": 220,
+                }
+                resp_ds = requests.post(url_ds, headers=headers_ds, json=payload_ds, timeout=9)
+                last_status = resp_ds.status_code
+                if resp_ds.status_code == 200:
+                    ds_json = resp_ds.json()
+                    txt = (ds_json.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+                    if txt:
+                        cls._LAST_IA_DIAG["deepseek"] = {"ok": True, "status": 200, "model": "deepseek-chat", "provider": "DeepSeek"}
+                        return txt, True
+                else:
+                    logger.warning("DeepSeek HTTP %s: %s", resp_ds.status_code, resp_ds.text[:160])
+                    cls._trip_circuit("deepseek", resp_ds.status_code)
+            except Exception as e:
+                last_status = -1
+                logger.warning("Fallo en llamada live a DeepSeek: %s", e)
+
+        # Respaldo gratuito automático con modelo de razonamiento 120B en Groq si DeepSeek no tiene saldo (HTTP 402)
+        if groq_fallback_key and groq_fallback_key.startswith("gsk_") and not cls._is_circuit_open("grok"):
+            txt_fb, ok_fb, mod_fb, st_fb = cls._call_groq_model(
+                groq_fallback_key, sys_ds, prompt, ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+            )
+            if ok_fb and txt_fb:
+                cls._LAST_IA_DIAG["deepseek"] = {"ok": True, "status": 200, "model": mod_fb, "provider": "Groq-Reasoning-Free"}
+                return txt_fb, True
+
+        cls._LAST_IA_DIAG["deepseek"] = {"ok": False, "status": last_status or 402, "model": "deepseek-chat", "provider": "DeepSeek"}
+        return None, False
+
+    @classmethod
+    def _call_grok_live(cls, api_key: str, prompt: str):
+        is_groq = api_key.startswith("gsk_")
+        ia_nombre = "Groq" if is_groq else "Grok"
+        if cls._is_circuit_open("grok"):
+            return None, False, ia_nombre
+        sys_grk = "Eres el auditor de riesgo deportivo de PredicXion IA. Responde en español en máximo 2 oraciones directas, sin clichés ni relleno."
+        if is_groq:
+            txt, ok, mod, st = cls._call_groq_model(
+                api_key, sys_grk, prompt, ("qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
+            )
+            if ok and txt:
+                cls._LAST_IA_DIAG["grok"] = {"ok": True, "status": 200, "model": mod, "provider": "Groq"}
+                return txt, True, "Groq"
+            if st in (401, 402, 403):
+                cls._trip_circuit("grok", st)
+            cls._LAST_IA_DIAG["grok"] = {"ok": False, "status": st, "model": mod, "provider": "Groq"}
+            return None, False, "Groq"
+
+        url_api = "https://api.x.ai/v1/chat/completions"
+        models_try = ("grok-3-mini", "grok-3-mini-fast", "grok-3", "grok-2-1212", "grok-2-latest")
+        headers_api = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        last_status = 0
+        last_model = ""
+        for model_name in models_try:
+            last_model = model_name
+            try:
+                payload_api = {
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": sys_grk},
                         {"role": "user", "content": prompt},
                     ],
                     "temperature": 0.2,
@@ -4122,7 +4181,7 @@ class DualAIEngine:
 
         gemini_thesis, gem_ok = None, False
         deepseek_reasoning, ds_ok = None, False
-        grok_verdict, grk_ok, grk_name = None, False, "Grok"
+        grok_verdict, grk_ok, grk_name = None, False, ("Groq" if (grok_key and grok_key.startswith("gsk_")) else "Groq")
 
         if live_call and (gemini_key or deepseek_key or grok_key):
             prompt_gem = (
@@ -4141,7 +4200,7 @@ class DualAIEngine:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=3) as pool:
                 f_gem = pool.submit(cls._call_gemini_live, gemini_key, prompt_gem) if gemini_key else None
-                f_ds = pool.submit(cls._call_deepseek_live, deepseek_key, prompt_ds) if deepseek_key else None
+                f_ds = pool.submit(cls._call_deepseek_live, deepseek_key, prompt_ds, grok_key) if (deepseek_key or grok_key) else None
                 f_grk = pool.submit(cls._call_grok_live, grok_key, prompt_grk) if grok_key else None
 
                 if f_gem:

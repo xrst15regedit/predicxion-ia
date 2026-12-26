@@ -818,7 +818,7 @@
                             <li>✓ <strong class="text-white">Probabilidades Clave desbloqueadas</strong> (Goles, Remates, Córners y Tarjetas)</li>
                             <li>✓ <strong class="text-white">Top 3 del Día completo</strong> desbloqueado</li>
                             <li>✓ <strong class="text-white">Todos los Mercados Alternativos</strong> y todos los Partidos Destacados del Día</li>
-                            <li>✓ <strong class="text-cyan-300">Consenso Triple IA en vivo</strong> (Gemini + DeepSeek + Grok)</li>
+                            <li>✓ <strong class="text-cyan-300">Consenso Triple IA en vivo</strong> (Gemini + DeepSeek + Groq)</li>
                             <li>✓ <strong class="text-amber-300">Generador de Parlays IA</strong> y Simulación Monte Carlo (10K)</li>
                             <li>✓ Selecciones de Alta Probabilidad (&gt;80%), Voz IA completa y Alertas VIP</li>
                         </ul>
@@ -3159,7 +3159,7 @@
             const grText = document.getElementById('ia-text-grok');
             
             if (btn) btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Analizando en vivo...`;
-            notificar("Ejecutando inferencia en vivo con Gemini + DeepSeek + Grok...");
+            notificar("Ejecutando inferencia en vivo con Gemini + DeepSeek + Groq...");
 
             try {
                 const res = await fetch(`${API_BASE}/api/v1/ai/triple-analysis`, {
@@ -3512,7 +3512,7 @@
                                         <span class="text-[10px] font-mono uppercase text-cyan-300 font-bold">Auditoría Triple IA</span>
                                         ${badgeIA('Gemini', Boolean(rv.gemini))}
                                         ${badgeIA('DeepSeek', Boolean(rv.deepseek))}
-                                        ${badgeIA('Grok', Boolean(rv.grok))}
+                                        ${badgeIA('Groq', Boolean(rv.grok))}
                                     </div>
                                     <div class="text-xs sm:text-sm font-bold text-slate-200 flex items-center gap-1.5 mt-1">
                                         <i class="fa-solid fa-check-double text-accentGreen"></i>
@@ -3542,7 +3542,7 @@
                             </div>
                             <div class="bg-baseDark/80 border border-emerald-500/25 rounded-xl p-3 space-y-1">
                                 <div class="text-[10px] font-black uppercase text-emerald-300 flex items-center justify-between">
-                                    <span>${esc(cIA.grok_rol || 'Grok • Riesgo')}</span>
+                                    <span>${esc(cIA.grok_rol || 'Groq • Riesgo')}</span>
                                     ${rv.grok ? '<span class="text-[9px] text-accentGreen font-mono">● LIVE</span>' : ''}
                                 </div>
                                 <p class="text-[11px] text-slate-200 leading-relaxed m-0">${esc(cIA.grok_auditoria || '')}</p>
@@ -3557,7 +3557,7 @@
                                 <i class="fa-solid fa-lock"></i>
                             </div>
                             <div>
-                                <h4 class="text-xs font-black text-white m-0">Veredicto Consensuado por las 3 IA (Gemini + DeepSeek + Grok)</h4>
+                                <h4 class="text-xs font-black text-white m-0">Veredicto Consensuado por las 3 IA (Gemini + DeepSeek + Groq)</h4>
                                 <p class="text-[11px] text-slate-300 m-0 mt-0.5">Desbloquea el veredicto unificado y la probabilidad consensuada con el Pase Pro.</p>
                             </div>
                         </div>
