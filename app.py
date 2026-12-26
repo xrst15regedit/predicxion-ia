@@ -3920,36 +3920,31 @@ class DualAIEngine:
     def _call_gemini_live(cls, api_key: str, prompt: str):
         if cls._is_circuit_open("gemini"):
             return None, False
-        is_vertex_express = api_key.startswith("AQ.")
         last_status = 0
         last_model = ""
         models_try = (
-            ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash-001")
-            if is_vertex_express
-            else ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash")
+            "gemini-3.1-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3.1-flash-lite-preview",
+            "gemini-3-flash-preview",
+            "gemini-2.5-flash",
         )
+        headers_gem = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
         for model_id in models_try:
             last_model = model_id
             try:
-                if is_vertex_express:
-                    url_gem = f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model_id}:generateContent?key={api_key}"
-                    payload_gem = {
-                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 260},
-                    }
-                else:
-                    url_gem = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-                    payload_gem = {
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 260},
-                    }
-                resp_g = requests.post(url_gem, json=payload_gem, timeout=9)
+                url_gem = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+                payload_gem = {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 260},
+                }
+                resp_g = requests.post(url_gem, headers=headers_gem, json=payload_gem, timeout=10)
                 last_status = resp_g.status_code
                 if resp_g.status_code == 200:
                     g_json = resp_g.json()
                     txt = (g_json.get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
                     if txt:
-                        cls._LAST_IA_DIAG["gemini"] = {"ok": True, "status": 200, "model": model_id, "provider": "VertexAI" if is_vertex_express else "AIStudio"}
+                        cls._LAST_IA_DIAG["gemini"] = {"ok": True, "status": 200, "model": model_id, "provider": "Gemini-AIStudio"}
                         return txt, True
                 else:
                     logger.warning("Gemini (%s) HTTP %s: %s", model_id, resp_g.status_code, resp_g.text[:160])
@@ -3959,7 +3954,7 @@ class DualAIEngine:
             except Exception as e:
                 last_status = -1
                 logger.warning("Fallo en llamada live a Gemini (%s): %s", model_id, e)
-        cls._LAST_IA_DIAG["gemini"] = {"ok": False, "status": last_status, "model": last_model, "provider": "VertexAI" if is_vertex_express else "AIStudio"}
+        cls._LAST_IA_DIAG["gemini"] = {"ok": False, "status": last_status, "model": last_model, "provider": "Gemini-AIStudio"}
         return None, False
 
     @classmethod
