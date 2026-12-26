@@ -1992,8 +1992,8 @@ class DailyAutomationPipeline:
             hoy_pe = dt_pe.strftime("%Y-%m-%d")
             steps_log = []
 
-            # Paso 1: Obtener calendario correcto
-            live_sync = CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=90)
+            # Paso 1: Obtener calendario correcto (cubre al menos +98 días: dic -> inicio de abril)
+            live_sync = CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=98)
             steps_log.append({"paso": 1, "nombre": "obtener_calendario", "ok": True, "live_fd_ok": bool(live_sync.get("ok")), "total_fd": live_sync.get("total_fd_matches", 0)})
 
             # Paso 2: Eliminar duplicados (Nivel 1 y 2)
@@ -3865,8 +3865,19 @@ class DualAIEngine:
     """
     _TRIPLE_IA_CACHE = {}
     _TRIPLE_IA_LOCK = threading.RLock()
-    _CACHE_TTL_SEC = 6 * 3600
+    _CACHE_TTL_SEC = 12 * 3600  # 12 horas en RAM + Firestore para minimizar consumo de cuotas API
     _LAST_IA_DIAG = {}
+    _CIRCUIT_BREAKER_UNTIL = {"gemini": 0.0, "deepseek": 0.0, "grok": 0.0}
+    _CIRCUIT_BREAKER_TTL = 1800.0  # 30 min de pausa si una API devuelve 401/402/403
+
+    @classmethod
+    def _is_circuit_open(cls, provider: str) -> bool:
+        return time.time() < cls._CIRCUIT_BREAKER_UNTIL.get(provider, 0.0)
+
+    @classmethod
+    def _trip_circuit(cls, provider: str, status_code: int):
+        if status_code in (401, 402, 403):
+            cls._CIRCUIT_BREAKER_UNTIL[provider] = time.time() + cls._CIRCUIT_BREAKER_TTL
 
     @classmethod
     def _find_env_key(cls, exact_names: tuple, keywords: tuple) -> str:
@@ -3907,6 +3918,8 @@ class DualAIEngine:
 
     @classmethod
     def _call_gemini_live(cls, api_key: str, prompt: str):
+        if cls._is_circuit_open("gemini"):
+            return None, False
         last_status = 0
         last_model = ""
         for model_id in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"):
@@ -3930,6 +3943,9 @@ class DualAIEngine:
                         return txt, True
                 else:
                     logger.warning("Gemini (%s) HTTP %s: %s", model_id, resp_g.status_code, resp_g.text[:160])
+                    if resp_g.status_code in (401, 402, 403):
+                        cls._trip_circuit("gemini", resp_g.status_code)
+                        break
             except Exception as e:
                 last_status = -1
                 logger.warning("Fallo en llamada live a Gemini (%s): %s", model_id, e)
@@ -3938,6 +3954,8 @@ class DualAIEngine:
 
     @classmethod
     def _call_deepseek_live(cls, api_key: str, prompt: str):
+        if cls._is_circuit_open("deepseek"):
+            return None, False
         last_status = 0
         try:
             url_ds = "https://api.deepseek.com/chat/completions"
@@ -3961,6 +3979,7 @@ class DualAIEngine:
                     return txt, True
             else:
                 logger.warning("DeepSeek HTTP %s: %s", resp_ds.status_code, resp_ds.text[:160])
+                cls._trip_circuit("deepseek", resp_ds.status_code)
         except Exception as e:
             last_status = -1
             logger.warning("Fallo en llamada live a DeepSeek: %s", e)
@@ -3970,14 +3989,21 @@ class DualAIEngine:
     @classmethod
     def _call_grok_live(cls, api_key: str, prompt: str):
         is_groq = api_key.startswith("gsk_")
+        ia_nombre = "Groq" if is_groq else "Grok"
+        if cls._is_circuit_open("grok"):
+            return None, False, ia_nombre
         if is_groq:
             url_api = "https://api.groq.com/openai/v1/chat/completions"
-            models_try = ("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
-            ia_nombre = "Groq"
+            models_try = (
+                "llama-3.3-70b-versatile",
+                "llama-3.1-8b-instant",
+                "meta-llama/llama-4-scout-17b-16e-instruct",
+                "qwen/qwen3-32b",
+                "openai/gpt-oss-20b",
+            )
         else:
             url_api = "https://api.x.ai/v1/chat/completions"
             models_try = ("grok-3-mini", "grok-3-mini-fast", "grok-3", "grok-2-1212", "grok-2-latest")
-            ia_nombre = "Grok"
 
         headers_api = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         last_status = 0
@@ -4004,6 +4030,9 @@ class DualAIEngine:
                         return txt, True, ia_nombre
                 else:
                     logger.warning("%s (%s) HTTP %s: %s", ia_nombre, model_name, resp_x.status_code, resp_x.text[:160])
+                    if resp_x.status_code in (401, 402, 403):
+                        cls._trip_circuit("grok", resp_x.status_code)
+                        break
             except Exception as e:
                 last_status = -1
                 logger.warning("Fallo en llamada live a %s (%s): %s", ia_nombre, model_name, e)
@@ -4056,11 +4085,24 @@ class DualAIEngine:
             }
 
         cache_key = f"{fecha_m}|{local.lower().strip()}|{visita.lower().strip()}|{sel_consenso.lower().strip()}"
+        cache_doc_id = hashlib.sha1(cache_key.encode("utf-8")).hexdigest()[:24]
         if live_call:
             with cls._TRIPLE_IA_LOCK:
                 hit = cls._TRIPLE_IA_CACHE.get(cache_key)
                 if hit and (time.time() - hit.get("ts", 0)) < cls._CACHE_TTL_SEC:
                     return dict(hit["data"])
+            # Respaldo persistente en Firestore (12h) para evitar gastar cuotas IA tras reinicios de Render
+            if "db" in globals() and db:
+                try:
+                    snap_ia = db.collection("triple_ia_cache").document(cache_doc_id).get()
+                    if snap_ia.exists:
+                        doc_ia = snap_ia.to_dict() or {}
+                        if (time.time() - float(doc_ia.get("ts", 0))) < cls._CACHE_TTL_SEC and isinstance(doc_ia.get("data"), dict):
+                            with cls._TRIPLE_IA_LOCK:
+                                cls._TRIPLE_IA_CACHE[cache_key] = {"ts": float(doc_ia["ts"]), "data": dict(doc_ia["data"])}
+                            return dict(doc_ia["data"])
+                except Exception:
+                    pass
 
         gemini_key = cls.get_gemini_key()
         deepseek_key = cls.get_deepseek_key()
@@ -4166,13 +4208,21 @@ class DualAIEngine:
         }
 
         if live_call and n_live > 0:
+            now_ia_ts = time.time()
             with cls._TRIPLE_IA_LOCK:
                 if len(cls._TRIPLE_IA_CACHE) > 250:
                     # Evict oldest entries
                     oldest_keys = sorted(cls._TRIPLE_IA_CACHE.keys(), key=lambda k: cls._TRIPLE_IA_CACHE[k].get("ts", 0))[:80]
                     for ok_k in oldest_keys:
                         cls._TRIPLE_IA_CACHE.pop(ok_k, None)
-                cls._TRIPLE_IA_CACHE[cache_key] = {"ts": time.time(), "data": dict(res_payload)}
+                cls._TRIPLE_IA_CACHE[cache_key] = {"ts": now_ia_ts, "data": dict(res_payload)}
+            if "db" in globals() and db:
+                try:
+                    db.collection("triple_ia_cache").document(cache_doc_id).set(
+                        {"ts": now_ia_ts, "fecha": fecha_m, "data": dict(res_payload)}, merge=True
+                    )
+                except Exception:
+                    pass
             logger.info("[TripleIA] %s vs %s -> live=%d/3 (gem=%s ds=%s grk=%s) pick='%s'", local, visita, n_live, gem_ok, ds_ok, grk_ok, sel_consenso)
 
         return res_payload
@@ -4206,16 +4256,30 @@ class TheOddsAPIService:
         return "soccer_epl"
 
     @classmethod
-    def _fetch_sport_events_cached(cls, sport: str, ttl_seconds: int = 1800) -> list:
+    def _fetch_sport_events_cached(cls, sport: str, ttl_seconds: int = 10800) -> list:
+        """Caché de 3 horas (RAM + Firestore) para proteger la cuota mensual de The Odds API."""
         key = cls.get_api_key()
         if not key:
             return []
         now_ts = time.time()
         with cls._LOCK:
             cached = cls._SPORT_CACHE.get(sport)
-            if cached and (now_ts - cached["ts"]) < ttl_seconds:
+            if cached and (now_ts - cached["ts"]) < cached.get("ttl", ttl_seconds):
                 return cached["events"]
+        # Revisar respaldo en Firestore para no gastar cuota tras reinicios de Render
+        if "db" in globals() and db:
+            try:
+                snap_od = db.collection("odds_api_cache").document(sport).get()
+                if snap_od.exists:
+                    doc_od = snap_od.to_dict() or {}
+                    if (now_ts - float(doc_od.get("ts", 0))) < ttl_seconds and isinstance(doc_od.get("events"), list):
+                        with cls._LOCK:
+                            cls._SPORT_CACHE[sport] = {"ts": float(doc_od["ts"]), "ttl": ttl_seconds, "events": doc_od["events"]}
+                        return doc_od["events"]
+            except Exception:
+                pass
         events = []
+        eff_ttl = ttl_seconds
         try:
             url = f"{cls.BASE_URL}/sports/{sport}/odds/?apiKey={key}&regions=eu&markets=h2h,totals&oddsFormat=decimal"
             resp = requests.get(url, timeout=6)
@@ -4223,16 +4287,25 @@ class TheOddsAPIService:
                 data = resp.json()
                 if isinstance(data, list):
                     events = data
+            elif resp.status_code in (401, 402, 429):
+                # Cuota agotada o límite alcanzado: pausar 6h para no saturar
+                eff_ttl = 21600
+                logger.warning("The Odds API (%s) HTTP %s: pausando consultas por 6h.", sport, resp.status_code)
         except Exception as e:
             logger.debug("Fallo consultando The Odds API (%s): %s", sport, e)
         with cls._LOCK:
-            cls._SPORT_CACHE[sport] = {"ts": now_ts, "events": events}
+            cls._SPORT_CACHE[sport] = {"ts": now_ts, "ttl": eff_ttl, "events": events}
+        if events and "db" in globals() and db:
+            try:
+                db.collection("odds_api_cache").document(sport).set({"ts": now_ts, "events": events[:60]}, merge=True)
+            except Exception:
+                pass
         return events
 
     @classmethod
     def fetch_live_odds(cls, liga: str, local: str, visita: str) -> dict:
         sport = cls.get_sport_key(liga)
-        events = cls._fetch_sport_events_cached(sport, ttl_seconds=1800)
+        events = cls._fetch_sport_events_cached(sport, ttl_seconds=10800)
         if not events:
             return {}
         try:
@@ -19434,13 +19507,11 @@ def get_active_calendar_window():
         dt_op = datetime.now(PERU_TZ)
         op_date = dt_op.strftime("%Y-%m-%d")
 
-    # Ventana dinámica (America/Lima): nunca corta el 30/12 ni el 31/12; cubre mínimo +90 días y al menos hasta 2027-03-04
+    # Ventana dinámica perpetua (America/Lima): cubre desde hoy hasta al menos 2027-04-01 y rota automáticamente (+105 días) sin techo fijo
     if op_date >= "2026-12-10":
-        dyn_end = max((dt_op + timedelta(days=105)).strftime("%Y-%m-%d"), "2027-03-31")
+        dyn_end = max((dt_op + timedelta(days=105)).strftime("%Y-%m-%d"), "2027-04-01")
     else:
-        dyn_end = max((dt_op + timedelta(days=90)).strftime("%Y-%m-%d"), "2027-03-04")
-    if dyn_end > "2027-05-31":
-        dyn_end = "2027-05-31"
+        dyn_end = max((dt_op + timedelta(days=95)).strftime("%Y-%m-%d"), "2027-04-01")
 
     if op_date <= "2026-10-31":
         dyn_start = "2026-10-12"
@@ -23948,7 +24019,9 @@ def get_team_logo(team_name, team_id=None, competition_code=None) -> dict:
 
     with _TEAM_LOGOS_LOCK:
         cached = team_logos.get(team_key)
-        if cached and cached.get("logo_url") and cached.get("source") != "escudo_svg_local" and not str(cached.get("logo_url")).startswith("data:"):
+        cached_url = str((cached or {}).get("logo_url") or "")
+        # Si el caché apunta a un CDN externo frágil (highlightly.net), preferimos verificar primero static/logos/*.png
+        if cached and cached_url and cached.get("source") != "escudo_svg_local" and not cached_url.startswith("data:") and "highlightly.net" not in cached_url.lower():
             res = dict(cached)
             res["fallback_initials"] = initials
             res["team_key"] = team_key
@@ -25240,9 +25313,9 @@ def _loop_mantenimiento_quincenal_y_calendario():
 
     while True:
         try:
-            # 0. Sincronizar calendario oficial desde football-data.org cada 2 horas
+            # 0. Sincronizar calendario oficial desde football-data.org cada 2 horas (+98 días)
             if (time.time() - ultimo_sync_fd_ts) >= DOS_HORAS_SEG:
-                CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=35)
+                CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=98)
                 ultimo_sync_fd_ts = time.time()
 
             # 1. Verificar rotación automática de ventana del calendario (ej. paso del 31 Oct al 1 Nov - 31 Dic)
@@ -29002,18 +29075,115 @@ def create_app() -> Flask:
         res = Top3RotationManager.check_and_send_finished_results_15m(wait_minutes=wait_mins, force=force_run)
         return jsonify(res), 200
 
+    @app.route("/api/v1/cron/maintenance", methods=["POST"])
+    def cron_maintenance_endpoint():
+        """
+        Automatiza los ciclos de mantenimiento Semanal y Quincenal/Mensual:
+        - cycle='weekly': audita salud de las 3 IAs, Firebase, sincronización y pagos pendientes;
+          registra en Firestore y opcionalmente notifica a TELEGRAM_ADMIN_CHAT_ID si hay alertas.
+        - cycle='biweekly' | 'monthly': sincroniza calendario (+98 días), actualiza ratings/rachas,
+          limpia cachés expirados en memoria y guarda auditoría en Firestore.
+        """
+        expected_token = (os.getenv("CRON_SECRET_TOKEN") or "").strip()
+        provided_token = (
+            request.headers.get("X-Cron-Token")
+            or (request.headers.get("Authorization") or "").replace("Bearer ", "").strip()
+            or (request.args.get("token") or "").strip()
+        )
+        token_ok = bool(expected_token and provided_token and hmac.compare_digest(provided_token, expected_token))
+        if not token_ok and not _verificar_es_admin():
+            return jsonify({"success": False, "error": "No autorizado: configure CRON_SECRET_TOKEN o use sesión de administrador."}), 403
+
+        body = request.get_json(silent=True) or {}
+        cycle = str(body.get("cycle") or "weekly").strip().lower()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        w_start, w_end = get_active_calendar_window()
+        report = {
+            "success": True,
+            "cycle": cycle,
+            "timestamp": now_iso,
+            "ventana_calendario": {"inicio": w_start, "fin": w_end},
+            "alertas": [],
+        }
+
+        if cycle in ("biweekly", "monthly", "full"):
+            sync_res = CalendarSyncService.sync_live_calendar_from_football_data(days_back=7, days_ahead=98)
+            ratings_res = actualizar_ratings_reales()
+            invalidate_calendar_caches(rebuild_pool=True)
+            # Limpiar entradas expiradas de cachés en memoria
+            now_ts = time.time()
+            with DualAIEngine._TRIPLE_IA_LOCK:
+                expired_ia = [k for k, v in DualAIEngine._TRIPLE_IA_CACHE.items() if (now_ts - v.get("ts", 0)) >= DualAIEngine._CACHE_TTL_SEC]
+                for ek in expired_ia:
+                    DualAIEngine._TRIPLE_IA_CACHE.pop(ek, None)
+            with TheOddsAPIService._LOCK:
+                expired_od = [k for k, v in TheOddsAPIService._SPORT_CACHE.items() if (now_ts - v.get("ts", 0)) >= v.get("ttl", 10800)]
+                for ek in expired_od:
+                    TheOddsAPIService._SPORT_CACHE.pop(ek, None)
+            report["sync_calendario"] = {"ok": bool(sync_res.get("ok")), "partidos_fd": sync_res.get("total_fd_matches", 0)}
+            report["ratings"] = {
+                "equipos": ratings_res.get("equipos_con_datos", 0),
+                "partidos": ratings_res.get("partidos_usados", 0),
+            }
+            report["caches_limpiados"] = {"triple_ia": len(expired_ia), "odds_api": len(expired_od)}
+        else:
+            # Revisión semanal de salud y alertas
+            ia_diag = dict(DualAIEngine._LAST_IA_DIAG)
+            for ia_name, d_info in ia_diag.items():
+                if isinstance(d_info, dict) and not d_info.get("ok"):
+                    report["alertas"].append(f"IA {ia_name} con error HTTP {d_info.get('status')} ({d_info.get('model')})")
+            if not db:
+                report["alertas"].append("Firebase OFFLINE")
+            sync_st = DailyAutomationPipeline.get_sync_status()
+            report["sync_status"] = {
+                "last_sync_lima": sync_st.get("last_sync_lima"),
+                "total_partidos_activos": sync_st.get("total_partidos_activos"),
+            }
+            report["triple_ia_diag"] = ia_diag
+
+        if "db" in globals() and db:
+            try:
+                doc_name = "mantenimiento_quincenal" if cycle in ("biweekly", "monthly", "full") else "reporte_semanal"
+                db.collection("sistema_mantenimiento").document(doc_name).set(report, merge=True)
+            except Exception:
+                pass
+
+        # Aviso opcional al chat privado del admin (nunca al canal público) si hay alertas
+        admin_chat = (os.getenv("TELEGRAM_ADMIN_CHAT_ID") or "").strip()
+        bot_tok = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+        if admin_chat and bot_tok and report["alertas"]:
+            try:
+                msg_alerta = (
+                    f"⚠️ *PredicXion IA • Revisión {cycle.upper()}*\n"
+                    + "\n".join(f"• {a}" for a in report["alertas"])
+                    + f"\n📅 Ventana: {w_start} → {w_end}"
+                )
+                requests.post(
+                    f"https://api.telegram.org/bot{bot_tok}/sendMessage",
+                    json={"chat_id": admin_chat, "text": msg_alerta, "parse_mode": "Markdown"},
+                    timeout=8,
+                )
+            except Exception:
+                pass
+
+        return jsonify(report), 200
+
     @app.route("/api/v1/health", methods=["GET"])
     def health_check():
+        w_start, w_end = get_active_calendar_window()
         return jsonify({
             "status": "OPERATIONAL",
             "firebase": "CONNECTED" if db else "OFFLINE",
             "mercadopago": "CONFIGURED" if MP_ACCESS_TOKEN else "PENDING_KEY",
+            "calendar_window": {"start": w_start, "end": w_end},
+            "last_sync_lima": DailyAutomationPipeline._STATE.get("last_sync_lima"),
             "triple_ia_keys": {
                 "gemini": bool(DualAIEngine.get_gemini_key()),
                 "deepseek": bool(DualAIEngine.get_deepseek_key()),
                 "grok": bool(DualAIEngine.get_grok_key()),
             },
             "triple_ia_diag": dict(DualAIEngine._LAST_IA_DIAG),
+            "odds_cache_leagues": len(TheOddsAPIService._SPORT_CACHE),
             "timestamp": datetime.now(timezone.utc).isoformat()
         }), 200
 

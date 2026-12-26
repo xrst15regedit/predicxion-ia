@@ -2,16 +2,24 @@ name: PredicXion IA - Actualización Automática 22:00 PE
 
 on:
   schedule:
-    # 03:00 UTC = 22:00 America/Lima (UTC-5) todos los días (Rotación + envío Top 3 del día siguiente)
+    # 03:00 UTC = 22:00 America/Lima (UTC-5) todos los días (Rotación + envío Top Destacado del día siguiente)
     - cron: "0 3 * * *"
-    # Cada 20 min durante horas de partidos (08:00 a 22:40 PE = 13:00-03:40 UTC) para despachar resultados Top 3 a los 15 min del pitazo final
+    # Cada 20 min durante horas de partidos (08:00 a 22:40 PE = 13:00-03:40 UTC) para despachar resultados a los 15 min del pitazo final
     - cron: "*/20 13-23,0-3 * * *"
+    # Semanal: Lunes 09:00 PE (14:00 UTC) -> auditoría de salud, Triple IA y alertas
+    - cron: "0 14 * * 1"
+    # Quincenal/Mensual: Días 1 y 15 a las 04:00 PE (09:00 UTC) -> sync calendario +98 días, ratings y limpieza de caché
+    - cron: "0 9 1,15 * *"
   workflow_dispatch:
     inputs:
       force:
         description: "Forzar ejecución aunque ya se haya publicado hoy"
         required: false
         default: "false"
+      cycle:
+        description: "Ciclo de mantenimiento opcional (weekly / biweekly)"
+        required: false
+        default: ""
 
 # Bloquea ejecuciones simultáneas para evitar duplicados de calendario o Telegram
 concurrency:
@@ -52,3 +60,27 @@ jobs:
             -H "X-Cron-Token: ${CRON_TOKEN}" \
             -H "Content-Type: application/json" \
             -d "{\"force\": ${FORCE_FLAG}, \"motivo\": \"GITHUB_ACTIONS_CRON_PE\"}"
+
+      - name: Mantenimiento semanal automático (Lunes 09:00 PE)
+        if: github.event.schedule == '0 14 * * 1' || github.event.inputs.cycle == 'weekly'
+        run: |
+          if [ -z "$CRON_TOKEN" ]; then
+            echo "Aviso: CRON_SECRET_TOKEN no configurado en GitHub Secrets; se omite mantenimiento semanal."
+            exit 0
+          fi
+          curl -fsS --max-time 90 -X POST "${BASE_URL%/}/api/v1/cron/maintenance" \
+            -H "X-Cron-Token: ${CRON_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"cycle": "weekly"}'
+
+      - name: Mantenimiento quincenal/mensual automático (Días 1 y 15, 04:00 PE)
+        if: github.event.schedule == '0 9 1,15 * *' || github.event.inputs.cycle == 'biweekly'
+        run: |
+          if [ -z "$CRON_TOKEN" ]; then
+            echo "Aviso: CRON_SECRET_TOKEN no configurado en GitHub Secrets; se omite mantenimiento quincenal."
+            exit 0
+          fi
+          curl -fsS --max-time 110 -X POST "${BASE_URL%/}/api/v1/cron/maintenance" \
+            -H "X-Cron-Token: ${CRON_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"cycle": "biweekly"}'
