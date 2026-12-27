@@ -4143,18 +4143,24 @@ class DualAIEngine:
         if live_call:
             with cls._TRIPLE_IA_LOCK:
                 hit = cls._TRIPLE_IA_CACHE.get(cache_key)
-                if hit and (time.time() - hit.get("ts", 0)) < cls._CACHE_TTL_SEC:
-                    return dict(hit["data"])
-            # Respaldo persistente en Firestore (12h) para evitar gastar cuotas IA tras reinicios de Render
+                if hit:
+                    hit_data = hit.get("data") or {}
+                    ttl_eff = cls._CACHE_TTL_SEC if int(hit_data.get("ias_activas_count", 0)) >= 3 else 1800
+                    if (time.time() - hit.get("ts", 0)) < ttl_eff:
+                        return dict(hit_data)
+            # Respaldo persistente en Firestore (12h si 3/3 live; 30 min si fue parcial)
             if "db" in globals() and db:
                 try:
                     snap_ia = db.collection("triple_ia_cache").document(cache_doc_id).get()
                     if snap_ia.exists:
                         doc_ia = snap_ia.to_dict() or {}
-                        if (time.time() - float(doc_ia.get("ts", 0))) < cls._CACHE_TTL_SEC and isinstance(doc_ia.get("data"), dict):
-                            with cls._TRIPLE_IA_LOCK:
-                                cls._TRIPLE_IA_CACHE[cache_key] = {"ts": float(doc_ia["ts"]), "data": dict(doc_ia["data"])}
-                            return dict(doc_ia["data"])
+                        d_ia = doc_ia.get("data")
+                        if isinstance(d_ia, dict):
+                            ttl_eff = cls._CACHE_TTL_SEC if int(d_ia.get("ias_activas_count", 0)) >= 3 else 1800
+                            if (time.time() - float(doc_ia.get("ts", 0))) < ttl_eff:
+                                with cls._TRIPLE_IA_LOCK:
+                                    cls._TRIPLE_IA_CACHE[cache_key] = {"ts": float(doc_ia["ts"]), "data": dict(d_ia)}
+                                return dict(d_ia)
                 except Exception:
                     pass
 
