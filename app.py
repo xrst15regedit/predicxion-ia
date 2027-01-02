@@ -16625,6 +16625,37 @@ class SportsAnalyticsEngine:
             "metricas_reales": metricas_reales_btts,
         }
 
+        # Top 3 Marcadores Exactos desde la matriz Dixon-Coles
+        _scores_flat = []
+        for _sh in range(min(6, max_goals)):
+            for _sa in range(min(6, max_goals)):
+                _scores_flat.append((f"{_sh}-{_sa}", round(float(prob_matrix[_sh, _sa]) * 100.0, 1)))
+        _scores_flat.sort(key=lambda x: x[1], reverse=True)
+        marcadores_exactos = [{"marcador": sc, "prob": pr} for sc, pr in _scores_flat[:3]]
+
+        # Proyección de 1er Tiempo vs 2do Tiempo (distribución empírica fútbol: 44% 1T / 56% 2T)
+        lam_1h_h = max(0.05, lambda_home * 0.44)
+        lam_1h_a = max(0.05, lambda_away * 0.44)
+        lam_2h_h = max(0.05, lambda_home * 0.56)
+        lam_2h_a = max(0.05, lambda_away * 0.56)
+        lam_1h_tot = lam_1h_h + lam_1h_a
+        lam_2h_tot = lam_2h_h + lam_2h_a
+        p_0_1h = cls.calculate_poisson(0, lam_1h_tot)
+        p_1_1h = cls.calculate_poisson(1, lam_1h_tot)
+        p_0_2h = cls.calculate_poisson(0, lam_2h_tot)
+        p_1_2h = cls.calculate_poisson(1, lam_2h_tot)
+        p_btts_1h = (1.0 - cls.calculate_poisson(0, lam_1h_h)) * (1.0 - cls.calculate_poisson(0, lam_1h_a))
+        tiempos_1h_2h = {
+            "xg_1t": round(lam_1h_tot, 2),
+            "xg_2t": round(lam_2h_tot, 2),
+            "over_0_5_1t_pct": round((1.0 - p_0_1h) * 100.0, 1),
+            "over_1_5_1t_pct": round((1.0 - p_0_1h - p_1_1h) * 100.0, 1),
+            "over_0_5_2t_pct": round((1.0 - p_0_2h) * 100.0, 1),
+            "over_1_5_2t_pct": round((1.0 - p_0_2h - p_1_2h) * 100.0, 1),
+            "btts_1t_pct": round(p_btts_1h * 100.0, 1),
+            "mitad_mas_goles": "2do Tiempo" if lam_2h_tot > lam_1h_tot else "1er Tiempo",
+        }
+
         return {
             "1X2": {
                 "1": round(prob_h * 100, 2),
@@ -16643,6 +16674,8 @@ class SportsAnalyticsEngine:
                 "yes": ambos_pct,
                 "no": btts_no_pct
             },
+            "marcadores_exactos": marcadores_exactos,
+            "tiempos_1h_2h": tiempos_1h_2h,
             "btts_escenarios": btts_escenarios,
             "fair_odds": {
                 "1": round(1.0 / prob_h, 2) if prob_h > 0.01 else 99.0,
@@ -29081,6 +29114,259 @@ def create_app() -> Flask:
         props_loc_list = [dict(p, equipo_partido=loc) for p in (get_players_for_team(loc) or [])[:2]]
         props_vis_list = [dict(p, equipo_partido=vis) for p in (get_players_for_team(vis) or [])[:2]]
         props_partido = (props_loc_list[:1] + props_vis_list[:1] + props_loc_list[1:2] + props_vis_list[1:2])
+
+        _valor_mercado = TheOddsAPIService.evaluar_valor_pick(
+            (analisis.get("pronostico_principal") or {}).get("seleccion") or "",
+            loc, vis,
+            float(re.sub(r"[^0-9.]", "", str((analisis.get("pronostico_principal") or {}).get("probabilidad") or "65")) or 65.0),
+            liga=div_name,
+        ) if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true" else None
+
+        # === CONTEXTO PRO GRATIS ($0): Fatiga, Radar de Rachas, Stake 1-10/+EV, H2H Directo Real, Bajas/Alineaciones/Props ESPN ===
+        _ctx_pro = {
+            "factor_fatiga": {"dias_local": None, "dias_visita": None, "alerta": None, "ventaja": None},
+            "radar_rachas": [],
+            "stake_y_valor": {},
+            "bajas_lesiones": {"local": [], "visitante": [], "fuente": "espn"},
+            "alineaciones": {"confirmadas": False, "local": [], "visitante": []},
+            "h2h_directo_real": {"partidos": [], "total": 0, "resumen": ""},
+        }
+        try:
+            _apa = analisis.get("analisis_partidos_anteriores") or {}
+            _u_loc = (_apa.get("local") or {}).get("ultimos_partidos") or []
+            _u_vis = (_apa.get("visitante") or {}).get("ultimos_partidos") or []
+            _dt_ref = datetime.strptime(fecha_dia_solo, "%Y-%m-%d")
+
+            # 1) Factor Fatiga (días reales de descanso)
+            _dl = _dv = None
+            if _u_loc and _u_loc[0].get("fecha"):
+                try:
+                    _dl = max(1, (_dt_ref - datetime.strptime(str(_u_loc[0]["fecha"])[:10], "%Y-%m-%d")).days)
+                except Exception:
+                    pass
+            if _u_vis and _u_vis[0].get("fecha"):
+                try:
+                    _dv = max(1, (_dt_ref - datetime.strptime(str(_u_vis[0]["fecha"])[:10], "%Y-%m-%d")).days)
+                except Exception:
+                    pass
+            _alerta_fat = None
+            _vent_fat = None
+            if _dl is not None and _dl <= 3:
+                _alerta_fat = f"Fatiga {loc}: jugó hace solo {_dl} día(s)"
+            elif _dv is not None and _dv <= 3:
+                _alerta_fat = f"Fatiga {vis}: jugó hace solo {_dv} día(s)"
+            if _dl is not None and _dv is not None and abs(_dl - _dv) >= 2:
+                _vent_fat = f"{loc if _dl > _dv else vis} llega con +{abs(_dl - _dv)} días extra de descanso"
+                if not _alerta_fat:
+                    _alerta_fat = _vent_fat
+            _ctx_pro["factor_fatiga"] = {
+                "dias_local": _dl,
+                "dias_visita": _dv,
+                "alerta": _alerta_fat,
+                "ventaja": _vent_fat,
+            }
+
+            # 2) Radar de Rachas textuales verificadas (0 API calls)
+            _rachas_chips = []
+            for _eq_nm, _u_lst in ((loc, _u_loc[:5]), (vis, _u_vis[:5])):
+                if len(_u_lst) < 3:
+                    continue
+                _n_m = len(_u_lst)
+                _o15_c = sum(1 for x in _u_lst if (int(x.get("gf", 0)) + int(x.get("gc", 0))) >= 2)
+                _o25_c = sum(1 for x in _u_lst if (int(x.get("gf", 0)) + int(x.get("gc", 0))) >= 3)
+                _btts_c = sum(1 for x in _u_lst if int(x.get("gf", 0)) >= 1 and int(x.get("gc", 0)) >= 1)
+                _inv_c = sum(1 for x in _u_lst if x.get("resultado") in ("V", "E"))
+                _win_c = sum(1 for x in _u_lst if x.get("resultado") == "V")
+                if _win_c >= 4:
+                    _rachas_chips.append({"tipo": "forma", "icono": "🔥", "texto": f"{_eq_nm}: {_win_c} victorias en sus últimos {_n_m} partidos"})
+                elif _inv_c == _n_m:
+                    _rachas_chips.append({"tipo": "forma", "icono": "🛡️", "texto": f"{_eq_nm}: invicto en sus últimos {_n_m} partidos"})
+                if _o25_c >= 4:
+                    _rachas_chips.append({"tipo": "goles", "icono": "⚽", "texto": f"{_eq_nm}: +2.5 goles en {_o25_c} de {_n_m} recientes"})
+                elif _o15_c == _n_m:
+                    _rachas_chips.append({"tipo": "goles", "icono": "⚽", "texto": f"{_eq_nm}: +1.5 goles en {_o15_c}/{_n_m} partidos"})
+                if _btts_c >= 4:
+                    _rachas_chips.append({"tipo": "btts", "icono": "⚡", "texto": f"{_eq_nm}: Ambos anotan en {_btts_c} de {_n_m}"})
+            _ctx_pro["radar_rachas"] = _rachas_chips[:5]
+
+            # 3) Escala Stake 1-10 + Valor Real (+EV)
+            _prob_p_num = float(re.sub(r"[^0-9.]", "", str((analisis.get("pronostico_principal") or {}).get("probabilidad") or "0")) or 0.0)
+            _ev_pct = (_valor_mercado or {}).get("ev_pct") if isinstance(_valor_mercado, dict) else None
+            _cuota_r = (_valor_mercado or {}).get("cuota_real") if isinstance(_valor_mercado, dict) else None
+            _stake_num = 1
+            if _prob_p_num >= 85:
+                _stake_num = 9
+            elif _prob_p_num >= 78:
+                _stake_num = 8
+            elif _prob_p_num >= 72:
+                _stake_num = 7
+            elif _prob_p_num >= 65:
+                _stake_num = 5
+            elif _prob_p_num >= 58:
+                _stake_num = 4
+            elif _prob_p_num > 0:
+                _stake_num = 3
+            if _ev_pct is not None:
+                if float(_ev_pct) >= 5.0:
+                    _stake_num = min(10, _stake_num + 1)
+                elif float(_ev_pct) <= -6.0:
+                    _stake_num = max(2, _stake_num - 2)
+            _nivel_stk = "Máxima" if _stake_num >= 9 else ("Alta" if _stake_num >= 7 else ("Media" if _stake_num >= 5 else "Moderada"))
+            _ctx_pro["stake_y_valor"] = {
+                "stake": _stake_num,
+                "nivel": _nivel_stk,
+                "cuota_real": _cuota_r,
+                "ev_pct": _ev_pct,
+                "tiene_valor": bool(_ev_pct is not None and float(_ev_pct) > 0),
+                "casa": (_valor_mercado or {}).get("casa") if isinstance(_valor_mercado, dict) else None,
+            }
+
+            # 4) H2H Directo Real desde historial verificado
+            _h2h_list = []
+            _h_norm = _norm_equipo(loc)
+            _v_norm = _norm_equipo(vis)
+            for _m_h in (SportsAnalyticsEngine._HISTORY_INDEX.get((_h_norm, "club")) or []):
+                if _m_h.get("_rival_norm") == _v_norm and str(_m_h.get("fecha") or "") < fecha_dia_solo:
+                    _h2h_list.append({
+                        "fecha": _m_h.get("fecha"),
+                        "condicion_local": _m_h.get("condicion"),
+                        "marcador": _m_h.get("marcador_partido") or _m_h.get("marcador"),
+                        "resultado_local": _m_h.get("resultado"),
+                        "competicion": _m_h.get("competicion") or div_name,
+                    })
+            _h2h_list = sorted(_h2h_list, key=lambda x: str(x.get("fecha") or ""), reverse=True)[:5]
+
+            # 5) ESPN Summary gratis ($0): Bajas/Lesiones + Alineaciones confirmadas + H2H + Props reales (caché 30 min)
+            if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true":
+                _espn_sum_cache = globals().setdefault("_ESPN_SUMMARY_PRO_CACHE", {})
+                _espn_sb_cache = globals().setdefault("_ESPN_SB_ID_CACHE", {})
+                _sum_k = f"{code_liga}|{fecha_dia_solo}|{_h_norm}|{_v_norm}"
+                _sum_hit = _espn_sum_cache.get(_sum_k)
+                _espn_data = None
+                if _sum_hit and (time.time() - _sum_hit.get("ts", 0)) < 1800:
+                    _espn_data = _sum_hit.get("data")
+                else:
+                    _espn_slug_map = {
+                        "PD": "esp.1", "PL": "eng.1", "SA": "ita.1", "FL1": "fra.1",
+                        "BL1": "ger.1", "PPL": "por.1", "UCL": "uefa.champions", "UEL": "uefa.europa",
+                    }
+                    _sl = _espn_slug_map.get(str(code_liga or "").upper())
+                    if _sl:
+                        _sb_k = f"{_sl}|{fecha_dia_solo}"
+                        _sb_hit = _espn_sb_cache.get(_sb_k)
+                        if _sb_hit and (time.time() - _sb_hit.get("ts", 0)) < 7200:
+                            _evs_sb = _sb_hit.get("evs") or []
+                        else:
+                            _evs_sb = []
+                            try:
+                                _r_sb = requests.get(
+                                    f"https://site.api.espn.com/apis/site/v2/sports/soccer/{_sl}/scoreboard?dates={fecha_dia_solo.replace('-', '')}",
+                                    timeout=3.5,
+                                )
+                                if _r_sb.status_code == 200:
+                                    _evs_sb = _r_sb.json().get("events") or []
+                            except Exception:
+                                pass
+                            _espn_sb_cache[_sb_k] = {"ts": time.time(), "evs": _evs_sb}
+                        _ev_id = None
+                        for _ev in _evs_sb:
+                            _cs = ((_ev.get("competitions") or [{}])[0]).get("competitors") or []
+                            _hc = next((c for c in _cs if c.get("homeAway") == "home"), None)
+                            _ac = next((c for c in _cs if c.get("homeAway") == "away"), None)
+                            if _hc and _ac:
+                                _hn_e = (_hc.get("team") or {}).get("displayName") or ""
+                                _an_e = (_ac.get("team") or {}).get("displayName") or ""
+                                if matches_team_alias(loc, _hn_e) and matches_team_alias(vis, _an_e):
+                                    _ev_id = _ev.get("id")
+                                    break
+                        if _ev_id:
+                            try:
+                                _r_sm = requests.get(
+                                    f"https://site.api.espn.com/apis/site/v2/sports/soccer/{_sl}/summary?event={_ev_id}",
+                                    timeout=3.5,
+                                )
+                                if _r_sm.status_code == 200:
+                                    _smj = _r_sm.json()
+                                    _inj_loc, _inj_vis = [], []
+                                    for _ib in (_smj.get("injuries") or []):
+                                        _tn_i = (_ib.get("team") or {}).get("displayName") or ""
+                                        _is_l = matches_team_alias(loc, _tn_i)
+                                        for _it_i in (_ib.get("injuries") or [])[:6]:
+                                            _ath = _it_i.get("athlete") or {}
+                                            _rec_i = {
+                                                "jugador": _ath.get("displayName") or _ath.get("shortName") or "",
+                                                "estado": _it_i.get("status") or "Duda",
+                                                "detalle": (_it_i.get("details") or {}).get("type") or _it_i.get("shortComment") or "",
+                                            }
+                                            if _rec_i["jugador"]:
+                                                (_inj_loc if _is_l else _inj_vis).append(_rec_i)
+                                    _lin_loc, _lin_vis = [], []
+                                    _props_espn = []
+                                    for _rb in (_smj.get("rosters") or []):
+                                        _tn_r = (_rb.get("team") or {}).get("displayName") or ""
+                                        _is_lr = matches_team_alias(loc, _tn_r)
+                                        for _pl_r in (_rb.get("roster") or []):
+                                            if _pl_r.get("starter"):
+                                                _anm = (_pl_r.get("athlete") or {}).get("displayName") or ""
+                                                _pos = (_pl_r.get("position") or {}).get("abbreviation") or ""
+                                                if _anm:
+                                                    (_lin_loc if _is_lr else _lin_vis).append(f"{_anm} ({_pos})" if _pos else _anm)
+                                                    if _pos in ("F", "FW", "ST", "CF", "LW", "RW", "AM", "CAM") and len(_props_espn) < 4:
+                                                        _props_espn.append({
+                                                            "nombre": _anm,
+                                                            "posicion": _pos,
+                                                            "equipo_partido": loc if _is_lr else vis,
+                                                            "mercado_sugerido": "Remate a puerta (+0.5)",
+                                                            "fuente": "ESPN Titular Confirmado",
+                                                        })
+                                    _h2h_espn = []
+                                    for _hg in (_smj.get("headToHeadGames") or []):
+                                        for _evh in (_hg.get("events") or [])[:5]:
+                                            _sc_h = _evh.get("score") or ""
+                                            _dt_h = str(_evh.get("gameDate") or "")[:10]
+                                            _opp_h = (_evh.get("opponent") or {}).get("displayName") or ""
+                                            if _dt_h and _sc_h:
+                                                _h2h_espn.append({
+                                                    "fecha": _dt_h,
+                                                    "marcador": _sc_h,
+                                                    "rival": _opp_h,
+                                                    "resultado_local": "V" if _evh.get("gameResult") == "W" else ("D" if _evh.get("gameResult") == "L" else "E"),
+                                                    "competicion": _evh.get("leagueName") or div_name,
+                                                })
+                                    _espn_data = {
+                                        "inj_loc": _inj_loc[:5],
+                                        "inj_vis": _inj_vis[:5],
+                                        "lin_loc": _lin_loc[:11],
+                                        "lin_vis": _lin_vis[:11],
+                                        "props_espn": _props_espn,
+                                        "h2h_espn": _h2h_espn,
+                                    }
+                            except Exception:
+                                pass
+                        _espn_sum_cache[_sum_k] = {"ts": time.time(), "data": _espn_data}
+                if _espn_data:
+                    _ctx_pro["bajas_lesiones"] = {"local": _espn_data["inj_loc"], "visitante": _espn_data["inj_vis"], "fuente": "ESPN"}
+                    _ctx_pro["alineaciones"] = {
+                        "confirmadas": bool(_espn_data["lin_loc"] or _espn_data["lin_vis"]),
+                        "local": _espn_data["lin_loc"],
+                        "visitante": _espn_data["lin_vis"],
+                    }
+                    if _espn_data["props_espn"]:
+                        props_partido = _espn_data["props_espn"]
+                    if not _h2h_list and _espn_data["h2h_espn"]:
+                        _h2h_list = _espn_data["h2h_espn"][:5]
+
+            _v_h2h = sum(1 for x in _h2h_list if x.get("resultado_local") == "V")
+            _e_h2h = sum(1 for x in _h2h_list if x.get("resultado_local") == "E")
+            _d_h2h = sum(1 for x in _h2h_list if x.get("resultado_local") == "D")
+            _ctx_pro["h2h_directo_real"] = {
+                "partidos": _h2h_list,
+                "total": len(_h2h_list),
+                "resumen": f"{_v_h2h}V {loc} · {_e_h2h}E · {_d_h2h}V {vis}" if _h2h_list else "Sin cruces directos recientes registrados",
+            }
+        except Exception as _ctx_err:
+            logger.debug("Aviso contexto Pro gratis (%s vs %s): %s", loc, vis, _ctx_err)
+
         item = {
             "id_partido": target_fix.get("id_partido"),
             "partido": f"{loc} vs {vis}",
@@ -29108,7 +29394,12 @@ def create_app() -> Flask:
             "organizacion_stakazos": analisis["organizacion_stakazos"],
             "modulo_arbitraje": analisis["modulo_arbitraje"],
             "analisis_partidos_anteriores": analisis.get("analisis_partidos_anteriores", {}),
-            "h2h_directo": analisis.get("h2h_directo", {}),
+            "h2h_directo": _ctx_pro["h2h_directo_real"],
+            "factor_fatiga": _ctx_pro["factor_fatiga"],
+            "radar_rachas": _ctx_pro["radar_rachas"],
+            "stake_y_valor": _ctx_pro["stake_y_valor"],
+            "bajas_lesiones": _ctx_pro["bajas_lesiones"],
+            "alineaciones": _ctx_pro["alineaciones"],
             "alerta_trampa": analisis.get("alerta_trampa", {"activa": False}),
             "parametros_xg": analisis["parametros_xg"],
             "props_local": props_loc_list,
@@ -29116,12 +29407,7 @@ def create_app() -> Flask:
             "props_jugadores": props_partido,
             "consenso_dual_ia": consenso_live,
             "consenso_triple_ia": consenso_live,
-            "valor_mercado": TheOddsAPIService.evaluar_valor_pick(
-                (analisis.get("pronostico_principal") or {}).get("seleccion") or "",
-                loc, vis,
-                float(re.sub(r"[^0-9.]", "", str((analisis.get("pronostico_principal") or {}).get("probabilidad") or "65")) or 65.0),
-                liga=div_name,
-            ) if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true" else None,
+            "valor_mercado": _valor_mercado,
             "resumen_ligero": False,
         }
         _attach_match_logos(item, loc, vis, competition_code=target_fix.get("codigo_liga", "OFL"))

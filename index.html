@@ -111,7 +111,27 @@
     </script>
 
     <style>
-        body { background-color: #080e1a; color: #f8fafc; font-family: 'Plus Jakarta Sans', sans-serif; }
+        body {
+            background-color: #070d18;
+            background-image:
+                radial-gradient(ellipse 80% 50% at 50% -10%, rgba(0, 208, 132, 0.09), transparent 65%),
+                radial-gradient(ellipse 60% 45% at 95% 95%, rgba(28, 100, 242, 0.08), transparent 60%),
+                linear-gradient(rgba(148, 163, 184, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(148, 163, 184, 0.03) 1px, transparent 1px);
+            background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+            background-attachment: fixed;
+            color: #f8fafc;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+        }
+        .px-glass-panel {
+            background: linear-gradient(155deg, rgba(17, 27, 46, 0.92) 0%, rgba(9, 15, 28, 0.95) 100%);
+            backdrop-filter: blur(10px);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 30px -12px rgba(0, 0, 0, 0.65);
+        }
+        .px-chip-glow {
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(10, 20, 36, 0.95));
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+        }
         .font-outfit { font-family: 'Outfit', sans-serif; }
         .font-mono { font-family: 'JetBrains Mono', monospace; }
         ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -240,11 +260,6 @@
                         <i class="fa-solid fa-layer-group text-amber-400"></i> <span>Parlays IA</span>
                         <span id="lock-parlays-nav" class="text-amber-400 text-[10px]"><i class="fa-solid fa-lock"></i></span>
                     </button>
-                    <button onclick="navegarPestanaPrincipal('analisis')" id="nav-tab-analisis" class="nav-tab-main px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 border border-cardBorder bg-cardDark text-slate-300 hover:text-white">
-                        <i class="fa-solid fa-dice text-cyan-400"></i> <span>Simulación</span>
-                        <span id="lock-analisis-nav" class="text-amber-400 text-[10px]"><i class="fa-solid fa-lock"></i></span>
-                    </button>
-
                     <button onclick="navegarPestanaPrincipal('historial')" id="nav-tab-historial" class="nav-tab-main px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 border border-cardBorder bg-cardDark text-slate-300 hover:text-white">
                         <i class="fa-solid fa-clock-rotate-left text-slate-300"></i> <span>Historial</span>
                     </button>
@@ -257,15 +272,8 @@
                 </div>
             </div>
 
-            <!-- SUB-PESTAÑAS (solo se muestran las del grupo activo) -->
-            <div id="sub-bar-modulos" class="hidden w-full max-w-[1600px] mx-auto mb-5 flex flex-wrap gap-2 border-b border-cardBorder/60 pb-3">
-                <button onclick="intentarAccesoModulo('montecarlo')" id="tab-mod-montecarlo" data-grupo="analisis" class="tab-mod px-3 py-2 rounded-xl text-xs font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white transition flex items-center gap-1">
-                    <i class="fa-solid fa-dice text-cyan-400"></i> Monte Carlo <span id="lock-montecarlo" class="text-amber-400 text-[10px]"><i class="fa-solid fa-lock"></i></span>
-                </button>
-                <button onclick="intentarAccesoModulo('anclas')" id="tab-mod-anclas" data-grupo="analisis" class="tab-mod px-3 py-2 rounded-xl text-xs font-bold border border-cardBorder bg-cardDark text-slate-300 hover:text-white transition flex items-center gap-1">
-                    <i class="fa-solid fa-anchor text-emerald-400"></i> Alta probabilidad <span id="lock-anclas" class="text-amber-400 text-[10px]"><i class="fa-solid fa-lock"></i></span>
-                </button>
-            </div>
+            <!-- SUB-PESTAÑAS (oculto: Simulación Monte Carlo ya vive dentro de cada auditoría de partido) -->
+            <div id="sub-bar-modulos" class="hidden"></div>
 
             <!-- MÓDULO 0: CARTELERA 7 PILARES -->
             
@@ -3371,6 +3379,11 @@
                                     <span class="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded bg-emerald-950 text-[#00e676] border border-emerald-500/40">
                                         <i class="fa-solid fa-bolt mr-1"></i> PICK PRINCIPAL
                                     </span>
+                                    ${(item.stake_y_valor && item.stake_y_valor.stake) ? `
+                                        <span class="text-[10px] font-mono font-black px-2.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/40">
+                                            STAKE ${item.stake_y_valor.stake}/10 · ${esc(item.stake_y_valor.nivel || 'Alta')}
+                                        </span>
+                                    ` : ''}
                                     <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
                                         ${esc(item.pronostico_principal?.tipster_model || 'Análisis Verificado')}
                                     </span>
@@ -3654,16 +3667,79 @@
 
 
                     
-<!-- 2.2 TERMÓMETRO DE RACHA (ÚLTIMOS 5 PARTIDOS) & MOMENTUM CUANTITATIVO -->
+<!-- 2.2 H2H ÚLTIMOS 5 PARTIDOS & CONTEXTO REAL (FATIGA, RACHAS, BAJAS ESPN) -->
+                    ${(() => {
+                        const fat = item.factor_fatiga || {};
+                        const rachas = Array.isArray(item.radar_rachas) ? item.radar_rachas : [];
+                        const bajas = item.bajas_lesiones || {};
+                        const bajasL = Array.isArray(bajas.local) ? bajas.local : [];
+                        const bajasV = Array.isArray(bajas.visitante) ? bajas.visitante : [];
+                        const alins = item.alineaciones || {};
+                        const hasCtx = fat.dias_local != null || fat.dias_visita != null || rachas.length > 0 || bajasL.length > 0 || bajasV.length > 0 || alins.confirmadas;
+                        if (!hasCtx) return '';
+                        return `
+                        <div class="border-t border-cardBorder/60 pt-4 space-y-3">
+                            <div class="flex items-center justify-between flex-wrap gap-2">
+                                <h4 class="text-xs font-black uppercase text-cyan-300 tracking-wider flex items-center gap-1.5 m-0">
+                                    <i class="fa-solid fa-heart-pulse text-cyan-400"></i> Contexto Real Pre-Partido (Fatiga, Rachas y Bajas)
+                                </h4>
+                                <span class="text-[10px] bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 px-2 py-0.5 rounded font-mono font-bold">ESPN LIVE</span>
+                            </div>
+                            <div class="grid md:grid-cols-2 gap-3">
+                                ${(fat.dias_local != null || fat.dias_visita != null) ? `
+                                <div class="px-glass-panel border border-cardBorder rounded-xl p-3 space-y-1.5">
+                                    <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5"><i class="fa-solid fa-battery-half"></i> Factor Fatiga y Descanso</span>
+                                    <div class="flex items-center justify-between text-xs">
+                                        <span class="text-slate-300">${esc(item.local)}: <strong class="${(fat.dias_local != null && fat.dias_local <= 3) ? 'text-rose-400' : 'text-emerald-300'} font-mono">${fat.dias_local != null ? fat.dias_local + ' días' : 'N/D'}</strong></span>
+                                        <span class="text-slate-300">${esc(item.visitante)}: <strong class="${(fat.dias_visita != null && fat.dias_visita <= 3) ? 'text-rose-400' : 'text-emerald-300'} font-mono">${fat.dias_visita != null ? fat.dias_visita + ' días' : 'N/D'}</strong></span>
+                                    </div>
+                                    ${fat.alerta ? `<div class="text-[11px] text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1">${esc(fat.alerta)}</div>` : ''}
+                                </div>` : ''}
+                                ${(bajasL.length > 0 || bajasV.length > 0 || alins.confirmadas) ? `
+                                <div class="px-glass-panel border border-cardBorder rounded-xl p-3 space-y-1.5">
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-[10px] font-black uppercase tracking-wider text-rose-300 flex items-center gap-1.5"><i class="fa-solid fa-kit-medical"></i> Bajas y Alineaciones</span>
+                                        ${alins.confirmadas ? '<span class="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded font-mono font-bold">XI CONFIRMADO</span>' : ''}
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-2 text-[11px]">
+                                        <div>
+                                            <span class="text-[10px] text-slate-400 font-bold block">${esc(item.local)}</span>
+                                            ${bajasL.length ? bajasL.slice(0, 3).map(b => `<div class="text-rose-200 truncate">• ${esc(b.jugador)} <span class="text-slate-400">(${esc(b.estado)})</span></div>`).join('') : '<span class="text-slate-500">Sin bajas reportadas</span>'}
+                                        </div>
+                                        <div>
+                                            <span class="text-[10px] text-slate-400 font-bold block">${esc(item.visitante)}</span>
+                                            ${bajasV.length ? bajasV.slice(0, 3).map(b => `<div class="text-rose-200 truncate">• ${esc(b.jugador)} <span class="text-slate-400">(${esc(b.estado)})</span></div>`).join('') : '<span class="text-slate-500">Sin bajas reportadas</span>'}
+                                        </div>
+                                    </div>
+                                </div>` : ''}
+                            </div>
+                            ${rachas.length > 0 ? `
+                            <div class="flex flex-wrap gap-2">
+                                ${rachas.map(r => `<span class="px-chip-glow border border-emerald-500/30 text-[11px] text-slate-100 px-3 py-1 rounded-xl font-semibold">${esc(r.icono || '⚡')} ${esc(r.texto)}</span>`).join('')}
+                            </div>` : ''}
+                        </div>`;
+                    })()}
+
                     <div class="border-t border-cardBorder/60 pt-4">
                         <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
                             <h4 class="text-xs font-black uppercase text-amber-400 tracking-wider flex items-center gap-1.5 m-0">
                                 <i class="fa-solid fa-temperature-half text-amber-400"></i> H2H Últimos 5 Partidos
                             </h4>
                             <span class="text-[10px] bg-amber-500/10 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-bold">
-                                MOMENTUM REAL
+                                ${(item.h2h_directo && item.h2h_directo.total > 0) ? esc(item.h2h_directo.resumen) : 'MOMENTUM REAL'}
                             </span>
                         </div>
+                        ${(item.h2h_directo && Array.isArray(item.h2h_directo.partidos) && item.h2h_directo.partidos.length > 0) ? `
+                        <div class="px-glass-panel border border-cyan-500/30 rounded-xl p-3 mb-3 space-y-1.5">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300 block"><i class="fa-solid fa-arrows-left-right mr-1"></i> Enfrentamientos Directos Recientes (${item.h2h_directo.total})</span>
+                            <div class="flex flex-wrap gap-2">
+                                ${item.h2h_directo.partidos.slice(0, 5).map(hp => `
+                                    <span class="bg-baseDark/90 border border-slate-700/80 rounded-lg px-2.5 py-1 text-[11px] font-mono text-slate-200">
+                                        <span class="text-slate-400">${esc(hp.fecha || '')}</span> · <strong class="text-white">${esc(hp.marcador || '')}</strong>
+                                    </span>
+                                `).join('')}
+                            </div>
+                        </div>` : ''}
 
                         ${renderizarTermometroRachaHtml(item)}
                     </div>
@@ -3672,6 +3748,55 @@
                     <div class="border-t border-cardBorder/60 pt-4" id="oddster-key-probs-section">
                         ${renderizarKeyProbabilitiesOddsterHtml(item)}
                     </div>
+
+                    <!-- 2.6 ESTADÍSTICAS 1ER vs 2DO TIEMPO (1H/2H) & MARCADOR EXACTO DIXON-COLES -->
+                    ${(() => {
+                        const t12 = item.probabilidades?.tiempos_1h_2h;
+                        const mEx = item.probabilidades?.marcadores_exactos;
+                        if (!t12 && (!Array.isArray(mEx) || !mEx.length)) return '';
+                        return `
+                        <div class="border-t border-cardBorder/60 pt-4">
+                            <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+                                <h4 class="text-xs font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1.5 m-0">
+                                    <i class="fa-solid fa-stopwatch text-emerald-400"></i> 1er Tiempo vs 2do Tiempo & Marcador Exacto (Dixon-Coles)
+                                </h4>
+                                <span class="text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold">PROYECCIÓN POR MITADES</span>
+                            </div>
+                            <div class="grid md:grid-cols-2 gap-3">
+                                ${t12 ? `
+                                <div class="px-glass-panel border border-cardBorder rounded-xl p-3.5 space-y-2">
+                                    <div class="grid grid-cols-2 gap-2 text-center">
+                                        <div class="bg-baseDark/90 border border-slate-800 rounded-lg p-2">
+                                            <span class="text-[10px] text-slate-400 block uppercase font-bold">1er Tiempo (1T)</span>
+                                            <span class="text-sm font-black font-mono text-cyan-300">+0.5 Gol: ${t12.over_0_5_1t_pct}%</span>
+                                            <span class="text-[10px] text-slate-400 block font-mono">+1.5: ${t12.over_1_5_1t_pct}% · xG ${t12.xg_1t}</span>
+                                        </div>
+                                        <div class="bg-baseDark/90 border border-slate-800 rounded-lg p-2">
+                                            <span class="text-[10px] text-slate-400 block uppercase font-bold">2do Tiempo (2T)</span>
+                                            <span class="text-sm font-black font-mono text-accentGreen">+0.5 Gol: ${t12.over_0_5_2t_pct}%</span>
+                                            <span class="text-[10px] text-slate-400 block font-mono">+1.5: ${t12.over_1_5_2t_pct}% · xG ${t12.xg_2t}</span>
+                                        </div>
+                                    </div>
+                                    <div class="text-[11px] text-slate-300 flex items-center justify-between pt-1 border-t border-slate-800">
+                                        <span>Mitad con más goles proyectada: <strong class="text-white">${esc(t12.mitad_mas_goles)}</strong></span>
+                                        <span class="font-mono text-amber-300">BTTS 1T: ${t12.btts_1t_pct}%</span>
+                                    </div>
+                                </div>` : ''}
+                                ${(Array.isArray(mEx) && mEx.length) ? `
+                                <div class="px-glass-panel border border-cardBorder rounded-xl p-3.5 space-y-2">
+                                    <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 block">Top 3 Marcadores Exactos Más Probables</span>
+                                    <div class="grid grid-cols-3 gap-2">
+                                        ${mEx.map((sc, idx) => `
+                                            <div class="bg-baseDark/90 border ${idx === 0 ? 'border-emerald-500/50' : 'border-slate-800'} rounded-lg p-2 text-center">
+                                                <div class="text-base font-outfit font-black ${idx === 0 ? 'text-accentGreen' : 'text-white'}">${esc(sc.marcador)}</div>
+                                                <div class="text-[10px] font-mono text-slate-300">${sc.prob}%</div>
+                                            </div>
+                                        `).join('')}
+                                    </div>
+                                </div>` : ''}
+                            </div>
+                        </div>`;
+                    })()}
 
                     <!-- 3. ORGANIZACIÓN DE STAKAZOS (DIVERSIFICADOS: TARJETAS, CÓRNERS, GOLES, BASE) -->
                     <div>
