@@ -28931,7 +28931,10 @@ def create_app() -> Flask:
         div_name = target_fix.get("_liga_norm") or normalizar_nombre_liga(target_fix.get("liga") or "Otras Ligas")
         code_liga = target_fix.get("codigo_liga", "OFL")
 
-        # Refresco NO BLOQUEANTE en segundo plano (con cooldown de 30 min por equipo para ahorrar cuota API y no frenar la carga)
+        # Refresco inteligente de últimos 5 partidos reales:
+        # - Si los últimos 5 partidos están viejos/incompletos, refrescar ambos equipos EN PARALELO (máx 4.5s)
+        #   ANTES de calcular el análisis para que desde el PRIMER clic nunca salgan partidos viejos.
+        # - Si ya son frescos y solo falta algún dato secundario, refrescar en segundo plano sin bloquear.
         if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true":
             try:
                 _cooldown_map = globals().setdefault("_TEAM_ENRICH_COOLDOWN", {})
@@ -28940,30 +28943,50 @@ def create_app() -> Flask:
                 _a_pre = SportsAnalyticsEngine.get_verified_last_5_matches(vis, before_date=fecha_dia_solo, competition_code=code_liga)
                 _k_h = f"{loc.lower()}|{fecha_dia_solo}"
                 _k_a = f"{vis.lower()}|{fecha_dia_solo}"
-                _need_h = (_now_c - _cooldown_map.get(_k_h, 0.0) > 1800) and (
+                _can_h = (_now_c - _cooldown_map.get(_k_h, 0.0)) > 1800
+                _can_a = (_now_c - _cooldown_map.get(_k_a, 0.0)) > 1800
+                _stale_h = _can_h and (
                     int(_h_pre.get("muestra_n") or 0) < 5
                     or not MatchEnrichmentCache._is_last5_fresh(_h_pre.get("partidos") or [], fecha_dia_solo, max_age_days=10, team_name=loc)
-                    or _h_pre.get("corners_avg") is None
                 )
-                _need_a = (_now_c - _cooldown_map.get(_k_a, 0.0) > 1800) and (
+                _stale_a = _can_a and (
                     int(_a_pre.get("muestra_n") or 0) < 5
                     or not MatchEnrichmentCache._is_last5_fresh(_a_pre.get("partidos") or [], fecha_dia_solo, max_age_days=10, team_name=vis)
-                    or _a_pre.get("corners_avg") is None
                 )
-                if _need_h or _need_a:
-                    if _need_h:
+                if _stale_h or _stale_a:
+                    if _stale_h:
                         _cooldown_map[_k_h] = _now_c
-                    if _need_a:
+                    if _stale_a:
                         _cooldown_map[_k_a] = _now_c
-                    def _bg_enrich_pair(_l=loc, _v=vis, _f=fecha_dia_solo, _c=code_liga, _nh=_need_h, _na=_need_a):
-                        try:
-                            if _nh:
-                                MatchEnrichmentCache.enrich_team_last_5_matches(_l, before_date=_f, competition_code=_c, limit=5)
-                            if _na:
-                                MatchEnrichmentCache.enrich_team_last_5_matches(_v, before_date=_f, competition_code=_c, limit=5)
-                        except Exception:
-                            pass
-                    threading.Thread(target=_bg_enrich_pair, daemon=True).start()
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=2) as _epool:
+                        _futs = []
+                        if _stale_h:
+                            _futs.append(_epool.submit(MatchEnrichmentCache.enrich_team_last_5_matches, loc, fecha_dia_solo, code_liga, 5))
+                        if _stale_a:
+                            _futs.append(_epool.submit(MatchEnrichmentCache.enrich_team_last_5_matches, vis, fecha_dia_solo, code_liga, 5))
+                        for _ft in _futs:
+                            try:
+                                _ft.result(timeout=4.5)
+                            except Exception:
+                                pass
+                else:
+                    _sec_h = _can_h and (_h_pre.get("corners_avg") is None)
+                    _sec_a = _can_a and (_a_pre.get("corners_avg") is None)
+                    if _sec_h or _sec_a:
+                        if _sec_h:
+                            _cooldown_map[_k_h] = _now_c
+                        if _sec_a:
+                            _cooldown_map[_k_a] = _now_c
+                        def _bg_enrich_pair(_l=loc, _v=vis, _f=fecha_dia_solo, _c=code_liga, _nh=_sec_h, _na=_sec_a):
+                            try:
+                                if _nh:
+                                    MatchEnrichmentCache.enrich_team_last_5_matches(_l, before_date=_f, competition_code=_c, limit=5)
+                                if _na:
+                                    MatchEnrichmentCache.enrich_team_last_5_matches(_v, before_date=_f, competition_code=_c, limit=5)
+                            except Exception:
+                                pass
+                        threading.Thread(target=_bg_enrich_pair, daemon=True).start()
             except Exception as _enr_det_err:
                 logger.debug("Aviso refresco últimos 5 en detalle (%s vs %s): %s", loc, vis, _enr_det_err)
 
