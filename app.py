@@ -24080,8 +24080,8 @@ def get_team_logo(team_name, team_id=None, competition_code=None) -> dict:
     with _TEAM_LOGOS_LOCK:
         cached = team_logos.get(team_key)
         cached_url = str((cached or {}).get("logo_url") or "")
-        # Si el caché apunta a un CDN externo frágil (highlightly.net), preferimos verificar primero static/logos/*.png
-        if cached and cached_url and cached.get("source") != "escudo_svg_local" and not cached_url.startswith("data:") and "highlightly.net" not in cached_url.lower():
+        # Ruta rápida: si ya apunta a un escudo PNG local (/static/logos/), devolverlo al instante
+        if cached and cached_url.startswith("/static/logos/"):
             res = dict(cached)
             res["fallback_initials"] = initials
             res["team_key"] = team_key
@@ -24089,7 +24089,7 @@ def get_team_logo(team_name, team_id=None, competition_code=None) -> dict:
                 res["competition_code"] = competition_code
             return res
 
-        # Verificar archivos locales en static/logos/*.png (sin llamadas HTTP externas)
+        # Prioridad 1: archivos PNG locales en static/logos/*.png (idénticos a los de las capturas de Telegram, 0 fallos de CDN externo)
         if "_resolve_local_logo_png_path" in globals():
             try:
                 app_root = os.path.dirname(os.path.abspath(__file__))
@@ -24137,6 +24137,15 @@ def get_team_logo(team_name, team_id=None, competition_code=None) -> dict:
                     return out
             except Exception:
                 pass
+
+        # Prioridad 2: caché externa válida (football-data.org, etc.) si no existía PNG local
+        if cached and cached_url and cached.get("source") != "escudo_svg_local" and not cached_url.startswith("data:") and "highlightly.net" not in cached_url.lower():
+            res = dict(cached)
+            res["fallback_initials"] = initials
+            res["team_key"] = team_key
+            if competition_code:
+                res["competition_code"] = competition_code
+            return res
 
         # Verificar semilla local en caso de que team_logos haya sido limpiado en tests
         seed_url = _PERSISTENT_LOCAL_CREST_SEED.get(team_key)
@@ -26815,19 +26824,29 @@ def create_app() -> Flask:
 
             limite_top = min(3, max(1, int(request.args.get("limit", 3))))
             frozen_picks = Top3RotationManager.get_published_picks_for_date(target_date)
-            def _norm_pair(p):
-                return (_norm_equipo(p.get("local", "")), _norm_equipo(p.get("visitante", "")))
-            day_pairs = {_norm_pair(m) for m in matches_day}
-            frozen_valid = [fp for fp in (frozen_picks or []) if _norm_pair(fp) in day_pairs]
-            if frozen_valid and len(frozen_valid) == len(frozen_picks) and matches_day:
+            # Fuente única de verdad: si ya existen selecciones congeladas/publicadas en Telegram para target_date,
+            # SIEMPRE respetarlas exactamente (incluso tras un reinicio antes de terminar sync de football-data.org).
+            if frozen_picks:
                 top3_list = []
-                for fp in frozen_valid[:limite_top]:
+                for fp in frozen_picks[:limite_top]:
                     fp_copy = dict(fp)
                     fp_copy.pop("an_data", None)
+                    # Refrescar escudos locales (/static/logos/*.png) para que se vean igual en la web y en Telegram
+                    try:
+                        lg_l = get_team_logo(fp_copy.get("local", ""), competition_code=fp_copy.get("codigo_liga"))
+                        lg_v = get_team_logo(fp_copy.get("visitante", ""), competition_code=fp_copy.get("codigo_liga"))
+                        if lg_l and lg_l.get("logo_url"):
+                            fp_copy["logo_local"] = lg_l["logo_url"]
+                            fp_copy["logo_source_local"] = lg_l.get("source", "static_logos_local")
+                        if lg_v and lg_v.get("logo_url"):
+                            fp_copy["logo_visitante"] = lg_v["logo_url"]
+                            fp_copy["logo_source_visitante"] = lg_v.get("source", "static_logos_local")
+                    except Exception:
+                        pass
                     fp_copy = _enriquecer_pick_con_estado_auditoria(fp_copy, target_date)
                     top3_list.append(fp_copy)
                 diag = {
-                    "analizables": len(matches_day),
+                    "analizables": max(len(matches_day), len(top3_list)),
                     "descartados_count": 0,
                     "descartados": [],
                     "congelado": True,
