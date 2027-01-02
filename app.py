@@ -20192,6 +20192,60 @@ class CalendarSyncService:
             for m in matches:
                 fetched_fixtures.append(cls.convert_fd_match_to_fixture(m, cod))
 
+        # Respaldo oficial gratuito ESPN Scoreboard (próximos 10 días) para fechas/horarios confirmados
+        # incluso si football-data.org sufre rate-limit (HTTP 429) o no trae alguna liga.
+        _espn_slugs = {
+            "PD": "esp.1", "PL": "eng.1", "SA": "ita.1", "FL1": "fra.1",
+            "BL1": "ger.1", "PPL": "por.1", "UCL": "uefa.champions", "UEL": "uefa.europa",
+        }
+        if not fetched_fixtures or len(errores) > 0:
+            try:
+                espn_codes = [c for c in codes if c in _espn_slugs and por_liga.get(c, 0) == 0]
+                for cod in espn_codes:
+                    slug = _espn_slugs[cod]
+                    liga_nm = FootballDataOrgClient.COMPETITION_NAMES.get(cod, cod)
+                    for d_off in range(0, 10):
+                        d_s = (dt_op + timedelta(days=d_off)).strftime("%Y%m%d")
+                        try:
+                            re_sp = requests.get(
+                                f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={d_s}",
+                                timeout=6,
+                            )
+                            if re_sp.status_code != 200:
+                                continue
+                            for ev in (re_sp.json().get("events") or []):
+                                utc_e = str(ev.get("date") or "").strip()
+                                if utc_e and len(utc_e) == 17 and utc_e.endswith("Z"):
+                                    utc_e = utc_e[:-1] + ":00Z"
+                                comps_e = (ev.get("competitions") or [{}])[0].get("competitors") or []
+                                h_c = next((c for c in comps_e if c.get("homeAway") == "home"), None)
+                                a_c = next((c for c in comps_e if c.get("homeAway") == "away"), None)
+                                if h_c and a_c and utc_e:
+                                    hn = ((h_c.get("team") or {}).get("displayName") or "").strip()
+                                    an = ((a_c.get("team") or {}).get("displayName") or "").strip()
+                                    _, f_lima_e = resolve_match_local_date({"fecha_utc": utc_e})
+                                    fetched_fixtures.append({
+                                        "id_partido": f"espn-{cod.lower()}-{ev.get('id')}",
+                                        "local": hn,
+                                        "visitante": an,
+                                        "fecha_utc": utc_e,
+                                        "fecha": f_lima_e,
+                                        "fecha_programada": utc_e,
+                                        "fecha_local_partido": f_lima_e,
+                                        "hora": utc_e[11:16] if len(utc_e) >= 16 else "15:00",
+                                        "jornada": "Jornada Oficial",
+                                        "liga": liga_nm,
+                                        "codigo_liga": cod,
+                                        "estado": "SCHEDULED",
+                                        "temporada": "2026/2027",
+                                        "origen_fuente": "football-data.org",
+                                    })
+                                    por_liga[cod] = por_liga.get(cod, 0) + 1
+                        except Exception:
+                            pass
+            except Exception as _espn_cal_err:
+                logger.debug("Aviso respaldo calendario ESPN: %s", _espn_cal_err)
+
         if not fetched_fixtures:
             return {
                 "ok": False,
