@@ -3923,11 +3923,9 @@ class DualAIEngine:
         last_status = 0
         last_model = ""
         models_try = (
-            "gemini-3.1-flash-lite",
             "gemini-flash-lite-latest",
+            "gemini-3.1-flash-lite",
             "gemini-3.1-flash-lite-preview",
-            "gemini-3-flash-preview",
-            "gemini-2.5-flash",
         )
         headers_gem = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
         for model_id in models_try:
@@ -3938,7 +3936,7 @@ class DualAIEngine:
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {"temperature": 0.2, "maxOutputTokens": 260},
                 }
-                resp_g = requests.post(url_gem, headers=headers_gem, json=payload_gem, timeout=10)
+                resp_g = requests.post(url_gem, headers=headers_gem, json=payload_gem, timeout=6)
                 last_status = resp_g.status_code
                 if resp_g.status_code == 200:
                     g_json = resp_g.json()
@@ -3978,7 +3976,7 @@ class DualAIEngine:
                 }
                 if "gpt-oss" in model_name:
                     payload_api["reasoning_effort"] = "low"
-                resp_x = requests.post(url_api, headers=headers_api, json=payload_api, timeout=10)
+                resp_x = requests.post(url_api, headers=headers_api, json=payload_api, timeout=6)
                 last_status = resp_x.status_code
                 if resp_x.status_code == 200:
                     x_json = resp_x.json()
@@ -28933,25 +28931,39 @@ def create_app() -> Flask:
         div_name = target_fix.get("_liga_norm") or normalizar_nombre_liga(target_fix.get("liga") or "Otras Ligas")
         code_liga = target_fix.get("codigo_liga", "OFL")
 
-        # Refresco bajo demanda de últimos 5 partidos reales si faltan o están desactualizados (>16 días)
+        # Refresco NO BLOQUEANTE en segundo plano (con cooldown de 30 min por equipo para ahorrar cuota API y no frenar la carga)
         if os.getenv("DISABLE_BACKGROUND_WORKERS", "false").lower() != "true":
             try:
+                _cooldown_map = globals().setdefault("_TEAM_ENRICH_COOLDOWN", {})
+                _now_c = time.time()
                 _h_pre = SportsAnalyticsEngine.get_verified_last_5_matches(loc, before_date=fecha_dia_solo, competition_code=code_liga)
                 _a_pre = SportsAnalyticsEngine.get_verified_last_5_matches(vis, before_date=fecha_dia_solo, competition_code=code_liga)
-                _need_h = (
+                _k_h = f"{loc.lower()}|{fecha_dia_solo}"
+                _k_a = f"{vis.lower()}|{fecha_dia_solo}"
+                _need_h = (_now_c - _cooldown_map.get(_k_h, 0.0) > 1800) and (
                     int(_h_pre.get("muestra_n") or 0) < 5
                     or not MatchEnrichmentCache._is_last5_fresh(_h_pre.get("partidos") or [], fecha_dia_solo, max_age_days=10, team_name=loc)
                     or _h_pre.get("corners_avg") is None
                 )
-                _need_a = (
+                _need_a = (_now_c - _cooldown_map.get(_k_a, 0.0) > 1800) and (
                     int(_a_pre.get("muestra_n") or 0) < 5
                     or not MatchEnrichmentCache._is_last5_fresh(_a_pre.get("partidos") or [], fecha_dia_solo, max_age_days=10, team_name=vis)
                     or _a_pre.get("corners_avg") is None
                 )
-                if _need_h:
-                    MatchEnrichmentCache.enrich_team_last_5_matches(loc, before_date=fecha_dia_solo, competition_code=code_liga, limit=5)
-                if _need_a:
-                    MatchEnrichmentCache.enrich_team_last_5_matches(vis, before_date=fecha_dia_solo, competition_code=code_liga, limit=5)
+                if _need_h or _need_a:
+                    if _need_h:
+                        _cooldown_map[_k_h] = _now_c
+                    if _need_a:
+                        _cooldown_map[_k_a] = _now_c
+                    def _bg_enrich_pair(_l=loc, _v=vis, _f=fecha_dia_solo, _c=code_liga, _nh=_need_h, _na=_need_a):
+                        try:
+                            if _nh:
+                                MatchEnrichmentCache.enrich_team_last_5_matches(_l, before_date=_f, competition_code=_c, limit=5)
+                            if _na:
+                                MatchEnrichmentCache.enrich_team_last_5_matches(_v, before_date=_f, competition_code=_c, limit=5)
+                        except Exception:
+                            pass
+                    threading.Thread(target=_bg_enrich_pair, daemon=True).start()
             except Exception as _enr_det_err:
                 logger.debug("Aviso refresco últimos 5 en detalle (%s vs %s): %s", loc, vis, _enr_det_err)
 

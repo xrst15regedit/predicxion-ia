@@ -3230,7 +3230,7 @@
 
             // Si el partido proviene del calendario resumido (?modo=resumen) o del Top Destacado, cargar detalle completo bajo demanda
             if (item.resumen_ligero || !item.pilares_cuantitativos) {
-                v.innerHTML = `<div class="p-8 text-center text-slate-300 text-xs"><i class="fa-solid fa-spinner fa-spin text-accentGreen text-xl mb-2"></i><p>Cargando análisis cuantitativo de ${esc(item.local || 'este partido')} ${item.visitante ? 'vs ' + esc(item.visitante) : ''}...</p></div>`;
+                v.innerHTML = `<div class="p-8 text-center text-slate-300 text-xs"><i class="fa-solid fa-spinner fa-spin text-accentGreen text-xl mb-2"></i><p>Cargando análisis...</p></div>`;
                 try {
                     const qDet = `?local=${encodeURIComponent(item.local || '')}&visitante=${encodeURIComponent(item.visitante || '')}&fecha=${encodeURIComponent((item.fecha || '').slice(0, 10))}`;
                     const rDet = await fetch(`${API_BASE}/api/v1/partido/${encodeURIComponent(matchId)}/detalle${qDet}`, { headers: await authHeaders() });
@@ -4318,7 +4318,10 @@
                 'from-cyan-600 to-slate-900 border-cyan-400/60'
             ];
             const pal = paletas[Math.abs(hash) % paletas.length];
-            const urlLimpia = (logoUrl && (String(logoUrl).trim().startsWith('http') || String(logoUrl).trim().startsWith('data:image/'))) ? String(logoUrl).trim() : '';
+            const rawUrl = logoUrl ? String(logoUrl).trim() : '';
+            const urlLimpia = (rawUrl && (rawUrl.startsWith('http') || rawUrl.startsWith('/') || rawUrl.startsWith('data:image/')))
+                ? (rawUrl.startsWith('data:image/') ? rawUrl : encodeURI(rawUrl))
+                : '';
             if (urlLimpia) {
                 return `
                     <div class="${sizeClass} mx-auto rounded-full bg-slate-900/90 border border-slate-700/80 flex items-center justify-center shadow-lg relative overflow-hidden p-1 flex-shrink-0">
